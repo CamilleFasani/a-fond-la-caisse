@@ -1,0 +1,769 @@
+'use strict';
+
+/* =====================================================================
+   À fond la caisse ! · V1a (sans Google Sheet)
+   Tout est enregistré dans le téléphone (localStorage) à chaque action,
+   pour ne rien perdre si l'appli se ferme ou si le wifi coupe.
+   ===================================================================== */
+
+// ---------- Stockage dans le téléphone ----------
+const CLES = {
+  evenement: 'afc.evenement', // l'événement en cours (caisse ouverte)
+  panier: 'afc.panier',       // le panier en cours
+  archives: 'afc.archives',   // les événements fermés (à envoyer au Sheet en V1b)
+  fond: 'afc.dernierFond',    // le dernier fond de caisse, pour pré-remplir
+};
+
+function lire(cle, defaut) {
+  try {
+    const valeur = localStorage.getItem(cle);
+    return valeur ? JSON.parse(valeur) : defaut;
+  } catch {
+    return defaut;
+  }
+}
+function ecrire(cle, valeur) {
+  localStorage.setItem(cle, JSON.stringify(valeur));
+}
+
+// ---------- Petits outils ----------
+const FORMAT_EUROS = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const euros = (centimes) => FORMAT_EUROS.format(centimes / 100);
+
+// "12,5" ou "12.50" → 1250 centimes. Renvoie null si ce n'est pas un nombre.
+function versCentimes(texte) {
+  const nettoye = String(texte ?? '').trim().replace(',', '.');
+  if (!/^\d+(\.\d{0,2})?$/.test(nettoye)) return null;
+  return Math.round(parseFloat(nettoye) * 100);
+}
+const versSaisie = (centimes) => (centimes / 100).toFixed(2).replace('.', ',');
+
+// Empêche un texte tapé par un bénévole d'être interprété comme du HTML.
+const echapper = (texte) =>
+  String(texte).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// Identifiant unique pour chaque opération (évitera les doublons lors de l'envoi au Sheet en V1b).
+const nouvelId = () =>
+  crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+const heure = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const dateLongue = (d) => {
+  const texte = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return texte.charAt(0).toUpperCase() + texte.slice(1); // "mercredi" → "Mercredi"
+};
+const dateCourte = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+
+// ---------- État de l'appli ----------
+const TITRE_DEFAUT = 'Bar Asso du vendredi';
+let evenement = lire(CLES.evenement, null);
+const panierSauve = lire(CLES.panier, { lignes: [], mode: 'vente' });
+
+const ui = {
+  ecran: evenement ? 'categories' : 'accueil',
+  categorie: null,
+  mode: panierSauve.mode,      // 'vente' ou 'casse'
+  panier: panierSauve.lignes,  // [{ cle, produitId, nom, prix, qte, libre }]
+  titre: TITRE_DEFAUT,
+  titreAutre: '',
+  fondSaisi: null,
+  produitLibre: null,
+  derniereOperation: null,
+  message: '',
+  resume: null,
+};
+
+const sauverEvenement = () => ecrire(CLES.evenement, evenement);
+const sauverPanier = () => ecrire(CLES.panier, { lignes: ui.panier, mode: ui.mode });
+
+const totalPanier = () => ui.panier.reduce((s, l) => s + l.prix * l.qte, 0);
+const nbArticles = () => ui.panier.reduce((s, l) => s + l.qte, 0);
+const qteDansPanier = (produitId) =>
+  ui.panier.filter((l) => l.produitId === produitId).reduce((s, l) => s + l.qte, 0);
+
+const produitsDe = (categorieId) =>
+  PRODUITS.filter((p) => p.categorie === categorieId && !(ui.mode === 'casse' && p.libre)).sort(
+    (a, b) => a.ordre - b.ordre
+  );
+
+// Les opérations ne sont jamais effacées : une annulation est une nouvelle ligne qui "pointe" vers l'opération annulée.
+function operationsActives() {
+  const annulees = new Set(evenement.operations.filter((o) => o.type === 'annulation').map((o) => o.refId));
+  return evenement.operations.filter((o) => o.type !== 'annulation' && !annulees.has(o.id));
+}
+
+function bilan() {
+  const b = { especes: 0, cb: 0, offert: 0, adhEspeces: 0, adhCb: 0, nbVentes: 0, nbOfferts: 0, nbCasse: 0 };
+  for (const o of operationsActives()) {
+    const nb = o.lignes.reduce((s, l) => s + l.qte, 0);
+    const adhesions = o.lignes.filter((l) => l.produitId === 'adhesion').reduce((s, l) => s + l.prix * l.qte, 0);
+    if (o.type === 'casse') {
+      b.nbCasse += nb;
+    } else if (o.paiement === 'especes') {
+      b.especes += o.total;
+      b.adhEspeces += adhesions;
+      b.nbVentes++;
+    } else if (o.paiement === 'cb') {
+      b.cb += o.total;
+      b.adhCb += adhesions;
+      b.nbVentes++;
+    } else {
+      b.offert += o.total;
+      b.nbOfferts += nb;
+    }
+  }
+  b.especesAttendues = evenement.fond + b.especes;
+  return b;
+}
+
+function enregistrer(type, paiement, extra = {}) {
+  const operation = {
+    id: nouvelId(),
+    date: new Date().toISOString(),
+    type, // 'vente' ou 'casse'
+    paiement, // 'especes', 'cb', 'offert' ou null (casse)
+    lignes: ui.panier.map(({ produitId, nom, prix, qte }) => ({ produitId, nom, prix, qte })),
+    total: totalPanier(),
+    ...extra,
+  };
+  evenement.operations.push(operation);
+  sauverEvenement();
+  ui.panier = [];
+  ui.mode = 'vente';
+  sauverPanier();
+  ui.derniereOperation = operation;
+  aller('confirmation');
+}
+
+/* =====================================================================
+   Morceaux d'écran réutilisés
+   ===================================================================== */
+function entete() {
+  return `
+  <header class="entete">
+    <img src="assets/icon-192.png" alt="" class="entete-icone">
+    <div class="entete-texte">
+      <strong>${echapper(evenement.titre)}</strong>
+      <span>${dateCourte(evenement.ouverture)}</span>
+    </div>
+    <button class="btn-menu" data-action="menu">☰ Menu</button>
+  </header>`;
+}
+
+function bandeauCasse() {
+  if (ui.mode !== 'casse') return '';
+  return `
+  <div class="bandeau-casse" role="status">
+    <span>💥 Mode casse</span>
+    <button data-action="quitter-casse">Quitter</button>
+  </div>`;
+}
+
+function barrePanier() {
+  const n = nbArticles();
+  const texte = n
+    ? `<span>🛒 ${n} article${n > 1 ? 's' : ''} · ${euros(totalPanier())}</span><span>Voir ›</span>`
+    : '🛒 Panier vide';
+  return `
+  <div class="barre-panier">
+    <button class="btn btn-principal btn-bloc" data-action="panier" ${n ? '' : 'disabled'}>${texte}</button>
+  </div>`;
+}
+
+const retour = (action, texte) => `<button class="btn-retour" data-action="${action}">‹ ${texte}</button>`;
+
+/* =====================================================================
+   Les écrans
+   ===================================================================== */
+const ECRANS = {
+  accueil() {
+    return `
+    <main class="page accueil">
+      <img src="assets/logo-capellobulles.png" alt="Logo de Capello'Bulles" class="logo">
+      <h1>À fond la caisse !</h1>
+      <p class="sous-titre">La caisse du bar de Capello'Bulles</p>
+      <button class="btn btn-principal btn-geant" data-action="ouverture">Ouvrir la caisse</button>
+    </main>`;
+  },
+
+  ouverture() {
+    const dernierFond = lire(CLES.fond, null);
+    const fond = ui.fondSaisi ?? (dernierFond !== null ? versSaisie(dernierFond) : '');
+    const titres = [TITRE_DEFAUT, 'Jam Session', 'Autre'];
+    return `
+    <main class="page">
+      ${retour('accueil', 'Retour')}
+      <h1>Ouvrir la caisse</h1>
+      <p class="date">📅 ${dateLongue(new Date())}</p>
+
+      <section class="bloc">
+        <h2>Quel événement ?</h2>
+        <div class="pile">
+          ${titres
+            .map(
+              (t) =>
+                `<button class="btn btn-choix" aria-pressed="${ui.titre === t}" data-action="titre" data-titre="${t}">${t}</button>`
+            )
+            .join('')}
+        </div>
+        ${
+          ui.titre === 'Autre'
+            ? `<label class="champ">Nom de l'événement
+                 <input id="titre-autre" type="text" autocomplete="off" value="${echapper(ui.titreAutre)}" data-focus>
+               </label>`
+            : ''
+        }
+      </section>
+
+      <section class="bloc">
+        <h2>Fond de caisse</h2>
+        <p class="aide">Comptez l'argent déjà dans la caisse avant de commencer.</p>
+        <label class="champ-montant">
+          <span class="visuellement-cache">Fond de caisse en euros</span>
+          <input id="fond" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${echapper(fond)}">
+          <span class="suffixe">€</span>
+        </label>
+      </section>
+
+      <p class="erreur" id="erreur" role="alert"></p>
+      <button class="btn btn-principal btn-geant" data-action="ouvrir">Ouvrir la caisse</button>
+    </main>`;
+  },
+
+  categories() {
+    const categories = CATEGORIES.filter((c) => produitsDe(c.id).length > 0);
+    return `
+    ${entete()}${bandeauCasse()}
+    <main class="page">
+      <h1 class="titre-ecran">${ui.mode === 'casse' ? 'Qu’est-ce qui est cassé ?' : 'Que prend le client ?'}</h1>
+      <div class="grille-categories">
+        ${categories
+          .map(
+            (c) => `
+          <button class="tuile tuile-${c.id}" data-action="categorie" data-id="${c.id}">
+            <span class="tuile-emoji" aria-hidden="true">${c.emoji}</span>
+            <span class="tuile-nom">${c.nom}</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+    </main>
+    ${barrePanier()}`;
+  },
+
+  produits() {
+    const categorie = CATEGORIES.find((c) => c.id === ui.categorie);
+    return `
+    ${entete()}${bandeauCasse()}
+    <main class="page">
+      ${retour('categories', 'Catégories')}
+      <h1 class="titre-ecran">${categorie.emoji} ${categorie.nom}</h1>
+      <ul class="liste-produits">
+        ${produitsDe(categorie.id)
+          .map((p) => {
+            const q = qteDansPanier(p.id);
+            return `
+          <li class="ligne-produit">
+            <button class="btn-produit ${q ? 'actif' : ''}" data-action="ajouter" data-id="${p.id}">
+              <span class="nom">${p.nom}</span>
+              <span class="prix">${p.libre ? 'Montant libre' : euros(p.prix)}</span>
+              ${q ? `<span class="badge">× ${q}</span>` : ''}
+            </button>
+            ${
+              q && !p.libre
+                ? `<button class="btn-moins" data-action="retirer" data-id="${p.id}" aria-label="Enlever un ${p.nom}">−</button>`
+                : ''
+            }
+          </li>`;
+          })
+          .join('')}
+      </ul>
+    </main>
+    ${barrePanier()}`;
+  },
+
+  montant() {
+    const p = PRODUITS.find((x) => x.id === ui.produitLibre);
+    return `
+    ${entete()}
+    <main class="page">
+      ${retour('retour-montant', 'Retour')}
+      <h1 class="titre-ecran">${p.nom}</h1>
+      <p class="aide">Indiquez le montant :</p>
+      <label class="champ-montant">
+        <span class="visuellement-cache">Montant en euros</span>
+        <input id="montant" inputmode="decimal" autocomplete="off" placeholder="0,00" data-focus>
+        <span class="suffixe">€</span>
+      </label>
+      <p class="erreur" id="erreur" role="alert"></p>
+      <button class="btn btn-principal btn-geant" data-action="ajouter-montant">Ajouter au panier</button>
+    </main>`;
+  },
+
+  panier() {
+    const casse = ui.mode === 'casse';
+    if (!ui.panier.length) {
+      return `
+      ${entete()}${bandeauCasse()}
+      <main class="page">
+        <h1 class="titre-ecran">Le panier est vide</h1>
+        <button class="btn btn-principal btn-geant" data-action="categories">Choisir des produits</button>
+      </main>`;
+    }
+    return `
+    ${entete()}${bandeauCasse()}
+    <main class="page">
+      ${retour('categories', casse ? 'Ajouter des produits' : 'Continuer la vente')}
+      <h1 class="titre-ecran">${casse ? 'Casse à enregistrer' : 'Panier'}</h1>
+      <ul class="liste-panier">
+        ${ui.panier
+          .map(
+            (l) => `
+          <li class="ligne-panier">
+            <div class="lp-info">
+              <span class="nom">${echapper(l.nom)}</span>
+              <span class="lp-prix">${euros(l.prix * l.qte)}</span>
+            </div>
+            <div class="compteur">
+              <button class="btn-pas" data-action="moins" data-cle="${l.cle}" aria-label="Enlever un ${echapper(l.nom)}">−</button>
+              <span class="qte">${l.qte}</span>
+              <button class="btn-pas" data-action="plus" data-cle="${l.cle}" aria-label="Ajouter un ${echapper(l.nom)}" ${l.libre ? 'disabled' : ''}>+</button>
+            </div>
+          </li>`
+          )
+          .join('')}
+      </ul>
+      <p class="total total-panier">Total <strong>${euros(totalPanier())}</strong></p>
+      ${
+        casse
+          ? `<button class="btn btn-danger btn-geant" data-action="valider-casse">💥 Enregistrer la casse</button>`
+          : `<h2>Comment le client paie ?</h2>
+             <div class="pile">
+               <button class="btn btn-paiement btn-especes" data-action="especes">💶 Espèces</button>
+               <button class="btn btn-paiement btn-cb" data-action="cb">💳 Carte bancaire</button>
+               <button class="btn btn-paiement btn-offert" data-action="offert">🎁 Offert</button>
+             </div>`
+      }
+      <button class="btn btn-lien" data-action="vider">Vider le panier</button>
+    </main>`;
+  },
+
+  especes() {
+    const total = totalPanier();
+    const billets = [500, 1000, 2000, 5000].filter((b) => b > total);
+    return `
+    ${entete()}
+    <main class="page">
+      ${retour('panier', 'Retour au panier')}
+      <h1 class="titre-ecran">💶 Paiement en espèces</h1>
+      <p class="total">À payer <strong>${euros(total)}</strong></p>
+      <h2>Le client donne :</h2>
+      <div class="raccourcis">
+        <button class="btn btn-raccourci" data-action="recu" data-montant="${total}">Compte juste</button>
+        ${billets.map((b) => `<button class="btn btn-raccourci" data-action="recu" data-montant="${b}">${b / 100} €</button>`).join('')}
+      </div>
+      <label class="champ-montant">
+        <span class="visuellement-cache">Montant donné par le client, en euros</span>
+        <input id="recu" inputmode="decimal" autocomplete="off" placeholder="Autre montant">
+        <span class="suffixe">€</span>
+      </label>
+      <div id="rendu" class="rendu" aria-live="polite"></div>
+      <button id="valider-especes" class="btn btn-principal btn-geant" data-action="valider-especes" disabled>✓ Valider la vente</button>
+    </main>`;
+  },
+
+  cb() {
+    const total = euros(totalPanier());
+    return `
+    ${entete()}
+    <main class="page">
+      ${retour('panier', 'Retour au panier')}
+      <h1 class="titre-ecran">💳 Paiement par carte</h1>
+      <p class="total">Montant <strong>${total}</strong></p>
+      <ol class="etapes">
+        <li>Ouvrez l'appli de paiement (TPE).</li>
+        <li>Tapez <strong>${total}</strong>.</li>
+        <li>Le client pose sa carte.</li>
+        <li>Quand c'est accepté, revenez ici.</li>
+      </ol>
+      <button class="btn btn-principal btn-geant" data-action="valider-cb">✓ Le paiement est accepté</button>
+      <button class="btn btn-secondaire btn-bloc" data-action="panier">✗ Refusé : revenir au panier</button>
+    </main>`;
+  },
+
+  confirmation() {
+    const op = ui.derniereOperation;
+    const titre =
+      op.type === 'casse' ? 'Casse enregistrée' : op.paiement === 'offert' ? 'Offert enregistré' : 'Vente enregistrée';
+    const rendu =
+      op.paiement === 'especes'
+        ? op.rendu > 0
+          ? `<p class="rendu-geant">À rendre<strong>${euros(op.rendu)}</strong></p>`
+          : `<p class="rendu-geant">Pas de monnaie à rendre</p>`
+        : '';
+    return `
+    <main class="page confirmation">
+      <div class="coche" aria-hidden="true">✓</div>
+      <h1>${titre}</h1>
+      ${rendu}
+      <button class="btn btn-principal btn-geant" data-action="categories">Nouvelle vente</button>
+    </main>`;
+  },
+
+  menu() {
+    return `
+    ${entete()}
+    <main class="page">
+      ${retour('categories', 'Retour aux ventes')}
+      <h1 class="titre-ecran">Menu</h1>
+      <div class="pile">
+        <button class="btn btn-secondaire btn-geant" data-action="mode-casse">💥 Signaler une casse</button>
+        <button class="btn btn-secondaire btn-geant" data-action="historique">↩️ Annuler une opération</button>
+        <button class="btn btn-principal btn-geant" data-action="fermeture">🔒 Fermer la caisse</button>
+      </div>
+      <p class="aide">Caisse ouverte à ${heure(evenement.ouverture)}, fond de caisse : ${euros(evenement.fond)}.</p>
+    </main>`;
+  },
+
+  historique() {
+    const ops = operationsActives().slice(-15).reverse();
+    const libelle = (o) =>
+      o.type === 'casse' ? '💥 Casse' : { especes: '💶 Espèces', cb: '💳 CB', offert: '🎁 Offert' }[o.paiement];
+    return `
+    ${entete()}
+    <main class="page">
+      ${retour('menu', 'Menu')}
+      <h1 class="titre-ecran">Annuler une opération</h1>
+      ${ui.message ? `<p class="message-ok" role="status">${ui.message}</p>` : ''}
+      ${
+        ops.length
+          ? `<p class="aide">Les plus récentes en haut.</p>
+             <ul class="liste-operations">
+               ${ops
+                 .map(
+                   (o) => `
+                 <li class="operation">
+                   <div>
+                     <strong>${heure(o.date)} · ${libelle(o)}${o.type === 'casse' ? '' : ` · ${euros(o.total)}`}</strong>
+                     <span class="op-detail">${o.lignes.map((l) => `${l.qte} × ${echapper(l.nom)}`).join(', ')}</span>
+                   </div>
+                   <button class="btn btn-danger-contour" data-action="annuler-op" data-id="${o.id}">Annuler</button>
+                 </li>`
+                 )
+                 .join('')}
+             </ul>`
+          : '<p class="aide">Aucune opération pour le moment.</p>'
+      }
+    </main>`;
+  },
+
+  fermeture() {
+    const b = bilan();
+    return `
+    ${entete()}
+    <main class="page">
+      ${retour('menu', 'Menu')}
+      <h1 class="titre-ecran">Fermer la caisse</h1>
+
+      <section class="carte">
+        <h2>💶 Espèces</h2>
+        <dl class="calcul">
+          <div><dt>Fond de caisse</dt><dd>${euros(evenement.fond)}</dd></div>
+          <div><dt>+ Ventes en espèces</dt><dd>${euros(b.especes)}</dd></div>
+          <div class="somme"><dt>= Doit être dans la caisse</dt><dd>${euros(b.especesAttendues)}</dd></div>
+        </dl>
+        <p class="aide">Comptez l'argent de la caisse :</p>
+        <label class="champ-montant">
+          <span class="visuellement-cache">Espèces comptées, en euros</span>
+          <input id="compte-especes" inputmode="decimal" autocomplete="off" placeholder="0,00">
+          <span class="suffixe">€</span>
+        </label>
+        <p id="ecart-especes" class="ecart" aria-live="polite"></p>
+      </section>
+
+      <section class="carte">
+        <h2>💳 Carte bancaire</h2>
+        <dl class="calcul">
+          <div><dt>Ventes CB</dt><dd>${euros(b.cb)}</dd></div>
+        </dl>
+        <p class="aide">Total affiché par l'appli TPE :</p>
+        <label class="champ-montant">
+          <span class="visuellement-cache">Total de l'appli TPE, en euros</span>
+          <input id="compte-cb" inputmode="decimal" autocomplete="off" placeholder="0,00">
+          <span class="suffixe">€</span>
+        </label>
+        <p id="ecart-cb" class="ecart" aria-live="polite"></p>
+      </section>
+
+      <section class="carte">
+        <h2>📋 Pour la compta</h2>
+        <dl class="calcul">
+          <div><dt>Nombre de ventes</dt><dd>${b.nbVentes}</dd></div>
+          <div><dt>dont adhésions en espèces</dt><dd>${euros(b.adhEspeces)}</dd></div>
+          <div><dt>dont adhésions en CB</dt><dd>${euros(b.adhCb)}</dd></div>
+          <div><dt>Offerts</dt><dd>${b.nbOfferts} art. (${euros(b.offert)})</dd></div>
+          <div><dt>Casse</dt><dd>${b.nbCasse} art.</dd></div>
+        </dl>
+      </section>
+
+      <p class="erreur" id="erreur" role="alert"></p>
+      <button class="btn btn-principal btn-geant" data-action="cloturer">🔒 Fermer la caisse</button>
+    </main>`;
+  },
+
+  resume() {
+    const c = ui.resume.cloture;
+    const ligneEcart = (ecart) =>
+      ecart === null ? 'non vérifié' : ecart === 0 ? '✓ juste' : ecart > 0 ? `${euros(ecart)} en trop` : `il manque ${euros(-ecart)}`;
+    return `
+    <main class="page confirmation">
+      <div class="coche" aria-hidden="true">🔒</div>
+      <h1>Caisse fermée</h1>
+      <section class="carte">
+        <dl class="calcul">
+          <div><dt>Espèces</dt><dd>${ligneEcart(c.ecartEspeces)}</dd></div>
+          <div><dt>Carte bancaire</dt><dd>${ligneEcart(c.ecartCb)}</dd></div>
+        </dl>
+      </section>
+      <p class="aide">Merci ! Pensez à ranger la caisse et le fond de caisse.</p>
+      <button class="btn btn-principal btn-geant" data-action="accueil">Terminé</button>
+    </main>`;
+  },
+};
+
+/* =====================================================================
+   Les actions (ce qui se passe quand on appuie sur un bouton)
+   ===================================================================== */
+function erreur(texte) {
+  const zone = document.getElementById('erreur');
+  if (zone) zone.textContent = texte;
+}
+
+function texteEcart(ecart) {
+  if (ecart === 0) return { texte: '✓ C’est juste', classe: 'ok' };
+  if (ecart > 0) return { texte: `${euros(ecart)} en trop`, classe: 'attention' };
+  return { texte: `Il manque ${euros(-ecart)}`, classe: 'attention' };
+}
+
+function majRendu() {
+  const total = totalPanier();
+  const recu = versCentimes(document.getElementById('recu').value);
+  const zone = document.getElementById('rendu');
+  const bouton = document.getElementById('valider-especes');
+  if (recu === null) {
+    zone.innerHTML = '';
+    bouton.disabled = true;
+  } else if (recu < total) {
+    zone.innerHTML = `<span class="attention">Il manque ${euros(total - recu)}</span>`;
+    bouton.disabled = true;
+  } else {
+    zone.innerHTML = `À rendre <strong>${euros(recu - total)}</strong>`;
+    bouton.disabled = false;
+  }
+}
+
+function majEcart(champId, zoneId, attendu) {
+  const compte = versCentimes(document.getElementById(champId).value);
+  const zone = document.getElementById(zoneId);
+  if (compte === null) {
+    zone.textContent = '';
+    zone.className = 'ecart';
+    return;
+  }
+  const { texte, classe } = texteEcart(compte - attendu);
+  zone.textContent = texte;
+  zone.className = `ecart ${classe}`;
+}
+
+const ACTIONS = {
+  accueil: () => aller('accueil'),
+  ouverture: () => aller('ouverture', { titre: TITRE_DEFAUT, titreAutre: '', fondSaisi: null }),
+  titre: (d) => aller('ouverture', { titre: d.titre }),
+
+  ouvrir() {
+    const titre = ui.titre === 'Autre' ? ui.titreAutre.trim() : ui.titre;
+    if (!titre) return erreur("Indiquez le nom de l'événement.");
+    const fond = versCentimes(document.getElementById('fond').value);
+    if (fond === null) return erreur('Indiquez le fond de caisse (0 si la caisse est vide).');
+    evenement = { id: nouvelId(), titre, ouverture: new Date().toISOString(), fond, operations: [] };
+    sauverEvenement();
+    ecrire(CLES.fond, fond);
+    ui.panier = [];
+    ui.mode = 'vente';
+    sauverPanier();
+    aller('categories');
+  },
+
+  categories: () => aller('categories'),
+
+  categorie(d) {
+    const produits = produitsDe(d.id);
+    // Une catégorie qui ne contient qu'un montant libre (Adhésions) ouvre directement la saisie du montant.
+    if (produits.length === 1 && produits[0].libre) return aller('montant', { categorie: d.id, produitLibre: produits[0].id });
+    aller('produits', { categorie: d.id });
+  },
+
+  ajouter(d) {
+    const p = PRODUITS.find((x) => x.id === d.id);
+    if (p.libre) return aller('montant', { produitLibre: p.id });
+    const ligne = ui.panier.find((l) => l.cle === p.id);
+    if (ligne) ligne.qte++;
+    else ui.panier.push({ cle: p.id, produitId: p.id, nom: p.nom, prix: p.prix, qte: 1 });
+    sauverPanier();
+    render();
+    // Petit flash vert pour confirmer l'appui.
+    document.querySelector(`.btn-produit[data-id="${p.id}"]`)?.classList.add('flash');
+  },
+
+  retirer(d) {
+    const ligne = ui.panier.find((l) => l.cle === d.id);
+    if (!ligne) return;
+    ligne.qte--;
+    if (ligne.qte <= 0) ui.panier = ui.panier.filter((l) => l !== ligne);
+    sauverPanier();
+    render();
+  },
+
+  'retour-montant'() {
+    const produits = produitsDe(ui.categorie);
+    aller(produits.length === 1 ? 'categories' : 'produits');
+  },
+
+  'ajouter-montant'() {
+    const p = PRODUITS.find((x) => x.id === ui.produitLibre);
+    const montant = versCentimes(document.getElementById('montant').value);
+    if (!montant) return erreur('Indiquez un montant (par exemple 2 ou 2,50).');
+    ui.panier.push({ cle: nouvelId(), produitId: p.id, nom: p.nom, prix: montant, qte: 1, libre: true });
+    sauverPanier();
+    aller('categories');
+  },
+
+  panier: () => aller('panier'),
+  plus(d) {
+    const ligne = ui.panier.find((l) => l.cle === d.cle);
+    if (ligne && !ligne.libre) ligne.qte++;
+    sauverPanier();
+    render();
+  },
+  moins(d) {
+    ACTIONS.retirer({ id: d.cle });
+  },
+  vider() {
+    if (!confirm('Vider le panier ?')) return;
+    ui.panier = [];
+    sauverPanier();
+    aller('categories');
+  },
+
+  especes: () => aller('especes'),
+  recu(d) {
+    document.getElementById('recu').value = versSaisie(Number(d.montant));
+    majRendu();
+  },
+  'valider-especes'() {
+    const recu = versCentimes(document.getElementById('recu').value);
+    const total = totalPanier();
+    if (recu === null || recu < total) return;
+    enregistrer('vente', 'especes', { recu, rendu: recu - total });
+  },
+  cb: () => aller('cb'),
+  'valider-cb': () => enregistrer('vente', 'cb'),
+  offert() {
+    if (!confirm(`Offrir ces produits (valeur ${euros(totalPanier())}) ?`)) return;
+    enregistrer('vente', 'offert');
+  },
+
+  menu: () => aller('menu'),
+  'mode-casse'() {
+    if (ui.panier.length && !confirm('Le panier en cours va être vidé. Continuer ?')) return;
+    ui.panier = [];
+    ui.mode = 'casse';
+    sauverPanier();
+    aller('categories');
+  },
+  'quitter-casse'() {
+    if (ui.panier.length && !confirm('Abandonner la casse en cours ?')) return;
+    ui.panier = [];
+    ui.mode = 'vente';
+    sauverPanier();
+    aller('categories');
+  },
+  'valider-casse': () => enregistrer('casse', null),
+
+  historique: () => aller('historique', { message: '' }),
+  'annuler-op'(d) {
+    if (!confirm('Annuler cette opération ? Elle ne comptera plus dans la caisse ni dans le stock.')) return;
+    evenement.operations.push({ id: nouvelId(), date: new Date().toISOString(), type: 'annulation', refId: d.id });
+    sauverEvenement();
+    aller('historique', { message: '✓ Opération annulée' });
+  },
+
+  fermeture: () => aller('fermeture'),
+  cloturer() {
+    const b = bilan();
+    const especesComptees = versCentimes(document.getElementById('compte-especes').value);
+    if (especesComptees === null) return erreur("Comptez la caisse et indiquez le montant d'espèces.");
+    const cbTpe = versCentimes(document.getElementById('compte-cb').value); // facultatif
+    if (ui.panier.length && !confirm('Il reste un panier non encaissé. Il sera perdu. Continuer ?')) return;
+    if (!confirm('Fermer la caisse ? Vous ne pourrez plus ajouter de ventes à cet événement.')) return;
+    evenement.cloture = {
+      date: new Date().toISOString(),
+      ...b,
+      especesComptees,
+      ecartEspeces: especesComptees - b.especesAttendues,
+      cbTpe,
+      ecartCb: cbTpe === null ? null : cbTpe - b.cb,
+    };
+    const archives = lire(CLES.archives, []);
+    archives.push(evenement);
+    ecrire(CLES.archives, archives);
+    ui.resume = evenement;
+    evenement = null;
+    localStorage.removeItem(CLES.evenement);
+    ui.panier = [];
+    ui.mode = 'vente';
+    sauverPanier();
+    aller('resume');
+  },
+};
+
+/* =====================================================================
+   Affichage
+   ===================================================================== */
+const app = document.getElementById('app');
+const ECRANS_SANS_EVENEMENT = ['accueil', 'ouverture', 'resume'];
+
+function aller(ecran, changements = {}) {
+  Object.assign(ui, changements, { ecran });
+  render();
+  window.scrollTo(0, 0);
+}
+
+function render() {
+  if (!evenement && !ECRANS_SANS_EVENEMENT.includes(ui.ecran)) ui.ecran = 'accueil';
+  app.innerHTML = ECRANS[ui.ecran]();
+  app.querySelector('[data-focus]')?.focus();
+}
+
+// Un seul écouteur pour tous les boutons (on appelle ça la "délégation d'événements").
+document.addEventListener('click', (e) => {
+  const bouton = e.target.closest('[data-action]');
+  if (!bouton || bouton.disabled) return;
+  ACTIONS[bouton.dataset.action]?.(bouton.dataset);
+});
+
+// Mise à jour en direct pendant la saisie (sans redessiner l'écran, pour garder le clavier ouvert).
+document.addEventListener('input', (e) => {
+  const id = e.target.id;
+  if (id === 'fond') ui.fondSaisi = e.target.value;
+  else if (id === 'titre-autre') ui.titreAutre = e.target.value;
+  else if (id === 'recu') majRendu();
+  else if (id === 'compte-especes') majEcart('compte-especes', 'ecart-especes', bilan().especesAttendues);
+  else if (id === 'compte-cb') majEcart('compte-cb', 'ecart-cb', bilan().cb);
+});
+
+render();
+
+// Active le mode hors ligne (le service worker ne fonctionne qu'en HTTPS ou sur localhost).
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

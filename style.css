@@ -1,0 +1,692 @@
+/* =====================================================================
+   À fond la caisse ! · styles
+   Mobile first : on écrit d'abord pour un téléphone, l'écran large n'est qu'un bonus.
+   Couleurs tirées du logo Capello'Bulles.
+   ===================================================================== */
+:root {
+  --vert: #0c4739;
+  --vert-clair: #dcebe5;
+  --jaune: #dddc00;
+  --jaune-clair: #f6f5c2;
+  --rose: #e585cf;
+  --rose-clair: #fae3f4;
+  --bleu: #4294e5;
+  --bleu-clair: #dbeafb;
+  --violet: #a7459f;
+  --violet-clair: #f0dcee;
+  --orange: #ffb522;
+  --orange-clair: #ffecc6;
+  --gris-clair: #eef1f0;
+  --rouge: #b3261e;
+  --texte: #0c4739;
+  --texte-doux: #4a6a62;
+  --fond: #ffffff;
+  --rayon: 18px;
+  --touche: 64px; /* hauteur minimale d'un bouton : facile à toucher */
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 20px; /* texte de base plus grand que d'habitude (16px) */
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--texte);
+  background: var(--fond);
+  line-height: 1.35;
+}
+
+#app {
+  max-width: 560px;
+  margin: 0 auto;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+h1,
+h2 {
+  margin: 0.6em 0 0.4em;
+  line-height: 1.2;
+}
+h1 {
+  font-size: 1.6rem;
+}
+h2 {
+  font-size: 1.15rem;
+}
+
+.page {
+  flex: 1;
+  padding: 0.75rem 1rem 1.5rem;
+}
+
+.aide,
+.date {
+  color: var(--texte-doux);
+  margin: 0.4rem 0;
+}
+
+.visuellement-cache {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 4px solid var(--bleu);
+  outline-offset: 2px;
+}
+
+/* ---------- Boutons ---------- */
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--touche);
+  padding: 0.6rem 1rem;
+  border: 3px solid transparent;
+  border-radius: var(--rayon);
+  font-weight: 700;
+  text-align: center;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-geant {
+  width: 100%;
+  min-height: 76px;
+  font-size: 1.2rem;
+  margin-top: 1rem;
+}
+.btn-bloc {
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
+.btn-principal {
+  background: var(--vert);
+  color: #fff;
+}
+.btn-secondaire {
+  background: var(--fond);
+  border-color: var(--vert);
+}
+.btn-danger {
+  background: var(--rouge);
+  color: #fff;
+}
+.btn-danger-contour {
+  background: var(--fond);
+  border-color: var(--rouge);
+  color: var(--rouge);
+  min-height: 52px;
+  flex-shrink: 0;
+}
+.btn-lien {
+  width: 100%;
+  margin-top: 1.25rem;
+  background: none;
+  text-decoration: underline;
+  color: var(--texte-doux);
+  font-weight: 600;
+}
+
+.btn-choix {
+  background: var(--fond);
+  border-color: #c9d6d2;
+  font-size: 1.1rem;
+  justify-content: flex-start;
+}
+.btn-choix[aria-pressed='true'] {
+  background: var(--vert-clair);
+  border-color: var(--vert);
+}
+.btn-choix[aria-pressed='true']::before {
+  content: '✓';
+}
+
+.btn-retour {
+  min-height: 48px;
+  padding: 0.4rem 0;
+  border: 0;
+  background: none;
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-decoration: underline;
+}
+
+.pile {
+  display: grid;
+  gap: 0.75rem;
+}
+.pile .btn-geant {
+  margin-top: 0;
+}
+
+/* ---------- Champs de saisie ---------- */
+.champ {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+  font-weight: 600;
+}
+.champ input,
+.champ-montant input {
+  width: 100%;
+  min-height: var(--touche);
+  padding: 0.5rem 0.9rem;
+  border: 3px solid #b8c9c4;
+  border-radius: var(--rayon);
+  font: inherit;
+  font-size: 1.3rem;
+  color: var(--texte);
+}
+.champ input:focus,
+.champ-montant input:focus {
+  border-color: var(--vert);
+  outline: none;
+}
+.champ-montant {
+  position: relative;
+  display: block;
+  margin-top: 0.75rem;
+}
+.champ-montant input {
+  padding-right: 2.5rem;
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+.champ-montant .suffixe {
+  position: absolute;
+  right: 1rem;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+.erreur {
+  min-height: 1.4em;
+  margin: 0.6rem 0 0;
+  color: var(--rouge);
+  font-weight: 700;
+}
+
+/* ---------- Accueil ---------- */
+.accueil {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+.logo {
+  width: min(80%, 320px);
+  margin: 0 auto;
+}
+.accueil h1 {
+  font-size: 2rem;
+  margin-bottom: 0;
+}
+.sous-titre {
+  color: var(--texte-doux);
+  margin: 0.3rem 0 1.5rem;
+}
+
+/* ---------- En-tête (pendant la caisse) ---------- */
+.entete {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 1rem;
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  background: var(--vert);
+  color: #fff;
+}
+.entete-icone {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+.entete-texte {
+  flex: 1;
+  display: grid;
+  line-height: 1.15;
+  min-width: 0;
+}
+.entete-texte strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entete-texte span {
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+.btn-menu {
+  min-height: 52px;
+  padding: 0 1rem;
+  border: 2px solid #fff;
+  border-radius: 14px;
+  background: none;
+  color: #fff;
+  font-weight: 700;
+}
+
+.bandeau-casse {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 1rem;
+  background: var(--rouge);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+.bandeau-casse button {
+  min-height: 48px;
+  padding: 0 1rem;
+  border: 2px solid #fff;
+  border-radius: 12px;
+  background: none;
+  color: #fff;
+  font-weight: 700;
+}
+
+.titre-ecran {
+  font-size: 1.4rem;
+}
+
+/* ---------- Catégories ---------- */
+.grille-categories {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.tuile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 120px;
+  padding: 0.6rem;
+  border: 3px solid transparent;
+  border-radius: var(--rayon);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: 0.95rem;
+}
+.tuile:active {
+  border-color: var(--vert);
+}
+.tuile-emoji {
+  font-size: 2.4rem;
+  line-height: 1;
+}
+.tuile-adhesions {
+  background: var(--vert);
+  color: #fff;
+}
+.tuile-bieres {
+  background: var(--jaune-clair);
+}
+.tuile-vins {
+  background: var(--violet-clair);
+}
+.tuile-softs {
+  background: var(--bleu-clair);
+}
+.tuile-chaudes {
+  background: var(--orange-clair);
+}
+.tuile-sale {
+  background: var(--vert-clair);
+}
+.tuile-sucre {
+  background: var(--rose-clair);
+}
+.tuile-autres {
+  background: var(--gris-clair);
+}
+
+/* ---------- Produits ---------- */
+.liste-produits,
+.liste-panier,
+.liste-operations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.ligne-produit {
+  display: flex;
+  gap: 0.6rem;
+}
+.btn-produit {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 76px;
+  padding: 0.6rem 1rem;
+  border: 3px solid #c9d6d2;
+  border-radius: var(--rayon);
+  background: var(--fond);
+  text-align: left;
+  font-size: 1.1rem;
+}
+.btn-produit .nom {
+  font-weight: 700;
+}
+.btn-produit .prix {
+  font-weight: 600;
+  color: var(--texte-doux);
+  white-space: nowrap;
+}
+.btn-produit.actif {
+  border-color: var(--vert);
+  background: var(--vert-clair);
+}
+.btn-produit.flash {
+  animation: flash 0.35s ease-out;
+}
+@keyframes flash {
+  from {
+    background: #9fd3bf;
+  }
+}
+.badge {
+  position: absolute;
+  top: -10px;
+  right: -6px;
+  min-width: 44px;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--vert);
+  color: #fff;
+  font-weight: 800;
+  text-align: center;
+}
+.btn-moins {
+  width: 64px;
+  flex-shrink: 0;
+  border: 3px solid var(--vert);
+  border-radius: var(--rayon);
+  background: var(--fond);
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+/* ---------- Barre du panier (toujours visible en bas) ---------- */
+.barre-panier {
+  position: sticky;
+  bottom: 0;
+  padding: 0.6rem 1rem;
+  padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 1px solid #d7e1de;
+}
+.barre-panier .btn {
+  margin: 0;
+  min-height: 72px;
+  font-size: 1.1rem;
+  white-space: nowrap;
+}
+.barre-panier .btn:not(:disabled) {
+  justify-content: space-between;
+}
+
+/* ---------- Panier ---------- */
+.ligne-panier {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid #d7e1de;
+}
+.lp-info {
+  display: grid;
+}
+.lp-info .nom {
+  font-weight: 700;
+}
+.lp-prix {
+  color: var(--texte-doux);
+}
+.compteur {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.btn-pas {
+  width: 56px;
+  height: 56px;
+  border: 3px solid var(--vert);
+  border-radius: 14px;
+  background: var(--fond);
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.btn-pas:disabled {
+  opacity: 0.3;
+}
+.qte {
+  min-width: 1.8em;
+  text-align: center;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 1rem 0;
+  padding: 0.8rem 1rem;
+  border-radius: var(--rayon);
+  background: var(--vert-clair);
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+.total strong {
+  font-size: 1.7rem;
+}
+
+.btn-paiement {
+  min-height: 80px;
+  font-size: 1.3rem;
+  justify-content: flex-start;
+  padding-left: 1.25rem;
+}
+.btn-especes {
+  background: var(--vert);
+  color: #fff;
+}
+.btn-cb {
+  background: var(--bleu-clair);
+  border-color: var(--bleu);
+}
+.btn-offert {
+  background: var(--rose-clair);
+  border-color: var(--rose);
+}
+
+/* ---------- Espèces ---------- */
+.raccourcis {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 0.6rem;
+}
+.btn-raccourci {
+  background: var(--jaune-clair);
+  border-color: #c8c700;
+  font-size: 1.2rem;
+}
+.rendu {
+  min-height: 3.5rem;
+  margin-top: 1rem;
+  font-size: 1.4rem;
+  font-weight: 700;
+  text-align: center;
+}
+.rendu strong {
+  display: block;
+  font-size: 2.6rem;
+}
+
+.attention {
+  color: var(--rouge);
+}
+
+/* ---------- CB ---------- */
+.etapes {
+  padding-left: 1.4rem;
+  font-size: 1.1rem;
+}
+.etapes li {
+  margin: 0.5rem 0;
+}
+
+/* ---------- Confirmation ---------- */
+.confirmation {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.coche {
+  width: 110px;
+  height: 110px;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--vert);
+  color: #fff;
+  font-size: 3.5rem;
+}
+.rendu-geant {
+  margin: 1rem 0;
+  padding: 1rem;
+  border-radius: var(--rayon);
+  background: var(--jaune-clair);
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+.rendu-geant strong {
+  display: block;
+  font-size: 3rem;
+}
+
+/* ---------- Historique ---------- */
+.operation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #d7e1de;
+}
+.op-detail {
+  display: block;
+  color: var(--texte-doux);
+  font-size: 0.9rem;
+}
+.message-ok {
+  padding: 0.75rem 1rem;
+  border-radius: var(--rayon);
+  background: var(--vert-clair);
+  font-weight: 700;
+}
+
+/* ---------- Fermeture ---------- */
+.carte {
+  margin-top: 1rem;
+  padding: 0.25rem 1rem 1rem;
+  border: 2px solid #d7e1de;
+  border-radius: var(--rayon);
+  text-align: left;
+}
+.calcul {
+  margin: 0;
+}
+.calcul div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0;
+}
+.calcul dd {
+  margin: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.calcul .somme {
+  border-top: 2px solid var(--vert);
+  margin-top: 0.3rem;
+  padding-top: 0.5rem;
+  font-weight: 800;
+}
+.ecart {
+  min-height: 1.5em;
+  margin: 0.6rem 0 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.ecart.ok {
+  color: var(--vert);
+}
+.ecart.attention {
+  color: var(--rouge);
+}
+
+/* ---------- Écran "Ouvrir la caisse" : des blocs bien séparés ---------- */
+.date {
+  margin-bottom: 0.5rem;
+}
+.bloc {
+  margin-top: 2.25rem;
+}
+.bloc > h2:first-child {
+  margin-top: 0;
+}
+
+/* ---------- Respiration sous "Que prend le client ?" et sous le total du panier ---------- */
+.titre-ecran + .grille-categories {
+  margin-top: 1.5rem;
+}
+.total-panier {
+  margin-bottom: 2rem;
+}
