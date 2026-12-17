@@ -126,7 +126,8 @@ const ENTETES = {
   ],
   livraisons: ['Date', 'Article', 'Quantité (unité de stock)', 'Bénévole', 'Remarque'],
   inventaires: ['Date', 'Inventaire (id)', 'Bénévoles', 'Article', 'Quantité comptée', 'Stock calculé avant', 'Écart'],
-  stock: ['Article', 'Unité', 'Dernier inventaire', 'Quantité à l’inventaire', '+ Livraisons depuis', '− Ventes et casse depuis', '= Stock calculé', 'En contenants (cubis…)'],
+  // Attention : un titre qui commence par "=" ou "+" serait pris pour une formule par Google Sheets.
+  stock: ['Article', 'Unité', 'Dernier inventaire', 'Quantité à l’inventaire', 'Livraisons depuis (+)', 'Ventes et casse depuis (−)', 'Stock calculé (=)', 'En contenants (cubis…)'],
 };
 
 // Mise en page de chaque onglet : ligne 1 = explication, ligne 2 = titres, données à partir de la ligne 3.
@@ -235,24 +236,28 @@ function appliquerReglages(f) {
 
   // Stock : des formules qui s'étendent toutes seules quand on ajoute un article.
   // Stock = quantité comptée au dernier inventaire + livraisons depuis − ventes et casse depuis.
+  // Les formules sont écrites avec des virgules (syntaxe anglaise). Un Sheet réglé en français attend des
+  // points-virgules entre les arguments : on les remplace selon la langue du fichier.
+  const enAnglais = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetLocale().startsWith('en');
+  const formule = (texte) => (enAnglais ? texte : texte.replace(/,/g, ';'));
   const dernierInv = (a) => `MAXIFS(Inventaires!A:A, Inventaires!D:D, ${a})`;
   const col = (c) => `${c}${d}:${c}`; // ex. "A3:A"
-  f.stock.getRange(`A${d}`).setFormula(`=FILTER(Articles!${col('A')}, Articles!${col('A')}<>"", Articles!${col('E')}<>"non")`);
-  f.stock.getRange(`B${d}`).setFormula(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", XLOOKUP(a, Articles!A:A, Articles!B:B))))`);
-  f.stock.getRange(`C${d}`).setFormula(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, "", d)))))`);
+  f.stock.getRange(`A${d}`).setFormula(formule(`=FILTER(Articles!${col('A')}, Articles!${col('A')}<>"", Articles!${col('E')}<>"non")`));
+  f.stock.getRange(`B${d}`).setFormula(formule(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", XLOOKUP(a, Articles!A:A, Articles!B:B))))`));
+  f.stock.getRange(`C${d}`).setFormula(formule(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, "", d)))))`));
   f.stock.getRange(`D${d}`).setFormula(
-    `=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, 0, SUMIFS(Inventaires!E:E, Inventaires!D:D, a, Inventaires!A:A, d))))))`
+    formule(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, 0, SUMIFS(Inventaires!E:E, Inventaires!D:D, a, Inventaires!A:A, d))))))`)
   );
   f.stock.getRange(`E${d}`).setFormula(
-    `=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", SUMIFS(Livraisons!C:C, Livraisons!B:B, a, Livraisons!A:A, ">"&${dernierInv('a')}))))`
+    formule(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", SUMIFS(Livraisons!C:C, Livraisons!B:B, a, Livraisons!A:A, ">"&${dernierInv('a')}))))`)
   );
   f.stock.getRange(`F${d}`).setFormula(
-    `=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", SUMIFS(Ventes!M:M, Ventes!L:L, a, Ventes!A:A, ">"&${dernierInv('a')}))))`
+    formule(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", SUMIFS(Ventes!M:M, Ventes!L:L, a, Ventes!A:A, ">"&${dernierInv('a')}))))`)
   );
-  f.stock.getRange(`G${d}`).setFormula(`=MAP(${col('A')}, ${col('D')}, ${col('E')}, ${col('F')}, LAMBDA(a, q, e, v, IF(a="", "", q + e - v)))`);
+  f.stock.getRange(`G${d}`).setFormula(formule(`=MAP(${col('A')}, ${col('D')}, ${col('E')}, ${col('F')}, LAMBDA(a, q, e, v, IF(a="", "", q + e - v)))`));
   f.stock
     .getRange(`H${d}`)
-    .setFormula(`=MAP(${col('A')}, ${col('G')}, LAMBDA(a, g, IF(a="", "", LET(c, XLOOKUP(a, Articles!A:A, Articles!C:C), IF(N(c)=0, "", g / c)))))`);
+    .setFormula(formule(`=MAP(${col('A')}, ${col('G')}, LAMBDA(a, g, IF(a="", "", LET(c, XLOOKUP(a, Articles!A:A, Articles!C:C), IF(N(c)=0, "", g / c)))))`));
 }
 
 // Ligne 1 : l'explication de l'onglet. Ligne 2 : les titres sur une seule ligne. Colonnes assez larges.
