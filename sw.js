@@ -3,7 +3,7 @@
 //
 // IMPORTANT : à chaque modification d'un fichier, augmenter le numéro de version ci-dessous,
 // sinon les téléphones continueront d'afficher l'ancienne version gardée en cache.
-const CACHE = 'afc-v11';
+const CACHE = 'afc-v13';
 
 const FICHIERS = [
   './',
@@ -11,7 +11,7 @@ const FICHIERS = [
   './style.css',
   './app.js',
   './config.js',
-  './produits.js',
+  './categories.js',
   './manifest.webmanifest',
   './assets/icon-192.png',
   './assets/icon-512.png',
@@ -38,5 +38,7 @@ self.addEventListener('activate', (e) => {
 // Chaque requête : on répond depuis le cache ("cache d'abord"), sinon on va sur le réseau.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // Les appels au Google Sheet (autre site) ne passent pas par le cache : la carte doit être fraîche.
+  if (new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((rep) => rep || fetch(e.request)));
 });

@@ -19,7 +19,8 @@ Puis ouvrir http://localhost:8765 dans Chrome. Pour simuler un téléphone : out
 | `index.html` | La page unique de l'appli |
 | `style.css` | L'apparence (mobile first, couleurs du logo) |
 | `app.js` | Les écrans, les actions et l'enregistrement des données |
-| `produits.js` | Les catégories et les produits (fictifs pour l'instant) |
+| `config.js` | L'adresse du script Google (le code d'accès n'y est jamais écrit) |
+| `categories.js` | Les catégories de la carte (les produits et les prix viennent de l'onglet Produits du Google Sheet) |
 | `sw.js` | Le service worker, qui rend l'appli utilisable hors ligne |
 | `manifest.webmanifest` | Nom, icône et couleurs pour installer l'appli sur un téléphone |
 | `scripts/make_icons.py` | Regénère les icônes (`python3 scripts/make_icons.py`) |

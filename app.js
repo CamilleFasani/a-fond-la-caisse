@@ -1,9 +1,11 @@
 'use strict';
 
 /* =====================================================================
-   À fond la caisse ! · V1a (sans Google Sheet)
+   À fond la caisse !
    Tout est enregistré dans le téléphone (localStorage) à chaque action,
    pour ne rien perdre si l'appli se ferme ou si le wifi coupe.
+   La carte (produits et prix) est lue dans le Google Sheet de l'asso,
+   puis gardée dans le téléphone pour fonctionner sans wifi.
    ===================================================================== */
 
 // ---------- Stockage dans le téléphone ----------
@@ -12,6 +14,8 @@ const CLES = {
   panier: 'afc.panier',       // le panier en cours
   archives: 'afc.archives',   // les événements fermés (à envoyer au Sheet en V1b)
   fond: 'afc.dernierFond',    // le dernier fond de caisse, pour pré-remplir
+  code: 'afc.code',           // le code d'accès au Sheet, tapé une fois sur ce téléphone
+  carte: 'afc.carte',         // la dernière carte reçue du Sheet (copie pour le hors-ligne)
 };
 
 function lire(cle, defaut) {
@@ -70,8 +74,13 @@ const ui = {
   produitLibre: null,
   derniereOperation: null,
   message: '',
+  etatSheet: '', // message sous les boutons de l'accueil (carte mise à jour, pas de wifi…)
   resume: null,
 };
+
+// La carte vient uniquement du Sheet. Sans carte reçue, on ne peut pas ouvrir la caisse.
+let carte = lire(CLES.carte, null);
+const listeProduits = () => carte?.produits ?? [];
 
 const sauverEvenement = () => ecrire(CLES.evenement, evenement);
 const sauverPanier = () => ecrire(CLES.panier, { lignes: ui.panier, mode: ui.mode });
@@ -82,7 +91,7 @@ const qteDansPanier = (produitId) =>
   ui.panier.filter((l) => l.produitId === produitId).reduce((s, l) => s + l.qte, 0);
 
 const produitsDe = (categorieId) =>
-  PRODUITS.filter((p) => p.categorie === categorieId && !(ui.mode === 'casse' && p.libre)).sort(
+  listeProduits().filter((p) => p.categorie === categorieId && !(ui.mode === 'casse' && p.libre)).sort(
     (a, b) => a.ordre - b.ordre
   );
 
@@ -176,6 +185,29 @@ function entete() {
   </header>`;
 }
 
+// Sous "Ouvrir la caisse" : l'état du lien avec le Sheet.
+function blocSheet() {
+  const etat = ui.etatSheet ? `<p class="aide" role="status">${echapper(ui.etatSheet)}</p>` : '';
+  if (!lire(CLES.code, null)) {
+    return `<button class="btn btn-lien" data-action="code">🔗 Relier au Google Sheet de l'asso</button>${etat}`;
+  }
+  const date = carte ? `Carte du ${dateCourte(carte.date)} à ${heure(carte.date)}` : 'Carte pas encore reçue du Sheet';
+  return `
+    <button class="btn btn-lien" data-action="maj-carte">🔄 Mettre à jour la carte</button>
+    <p class="aide">${date}</p>${etat}`;
+}
+
+// Premier lancement (ou carte effacée) : on ne propose pas d'ouvrir la caisse, seulement de récupérer la carte.
+function blocSansCarte() {
+  const etat = ui.etatSheet ? `<p class="aide" role="status">${echapper(ui.etatSheet)}</p>` : '';
+  const relie = lire(CLES.code, null);
+  return `
+    <p class="aide">Avant la première caisse, ce téléphone doit récupérer la carte du bar dans le Google Sheet de l'asso (wifi nécessaire).</p>
+    <button class="btn btn-principal btn-geant" data-action="${relie ? 'maj-carte' : 'code'}">
+      ${relie ? '🔄 Récupérer la carte' : '🔗 Relier au Google Sheet'}
+    </button>${etat}`;
+}
+
 function bandeauCasse() {
   if (ui.mode !== 'casse') return '';
   return `
@@ -199,6 +231,46 @@ function barrePanier() {
 const retour = (action, texte) => `<button class="btn-retour" data-action="${action}">‹ ${texte}</button>`;
 
 /* =====================================================================
+   Lien avec le Google Sheet (lecture de la carte)
+   ===================================================================== */
+// On demande la carte à l'application Web Apps Script (URL_SHEET, dans config.js).
+// fetch = la fonction du navigateur qui appelle une adresse et attend la réponse.
+// Le délai de 15 s évite d'attendre indéfiniment quand le wifi de la salle décroche.
+async function lireSheet(code) {
+  const reponse = await fetch(`${URL_SHEET}?code=${encodeURIComponent(code)}`, { signal: AbortSignal.timeout(15000) });
+  const donnees = await reponse.json();
+  if (!donnees.ok) throw new Error(donnees.erreur);
+  return donnees;
+}
+
+// Une faute de frappe dans le Sheet (catégorie inconnue, prix vide) ne doit pas casser la caisse :
+// on écarte ces lignes et on le signale.
+const ID_CATEGORIES = CATEGORIES.map((c) => c.id);
+const produitValide = (p) =>
+  p.id && p.nom && ID_CATEGORIES.includes(p.categorie) && (p.libre || (Number.isInteger(p.prix) && p.prix > 0));
+
+async function majCarte(code) {
+  const donnees = await lireSheet(code);
+  const recus = donnees.produits ?? [];
+  const produits = recus.filter(produitValide);
+  if (produits.length === 0) throw new Error('La carte du Sheet est vide : rien n’a été changé.');
+  carte = { produits, articles: donnees.articles ?? [], date: new Date().toISOString() };
+  ecrire(CLES.carte, carte);
+  const ecartes = recus.length - produits.length;
+  return ecartes > 0
+    ? `⚠️ Carte mise à jour, mais ${ecartes} ligne(s) de l’onglet Produits ignorée(s) : catégorie ou prix à corriger.`
+    : '✓ Carte mise à jour.';
+}
+
+function messageErreurSheet(err) {
+  if (err.message === 'Code d’accès incorrect') return 'Code incorrect. Demandez-le au bureau de l’asso.';
+  // TypeError = pas de réseau ; TimeoutError = le Sheet n'a pas répondu à temps.
+  if (['TypeError', 'TimeoutError', 'AbortError', 'SyntaxError'].includes(err.name))
+    return 'Pas de connexion au Sheet. Réessayez quand le wifi revient.';
+  return err.message;
+}
+
+/* =====================================================================
    Les écrans
    ===================================================================== */
 const ECRANS = {
@@ -208,7 +280,25 @@ const ECRANS = {
       <img src="assets/logo-capellobulles.png" alt="Logo de Capello'Bulles" class="logo">
       <h1>À fond la caisse !</h1>
       <p class="sous-titre">La caisse du bar de Capello'Bulles</p>
-      <button class="btn btn-principal btn-geant" data-action="ouverture">Ouvrir la caisse</button>
+      ${
+        carte
+          ? `<button class="btn btn-principal btn-geant" data-action="ouverture">Ouvrir la caisse</button>${blocSheet()}`
+          : blocSansCarte()
+      }
+    </main>`;
+  },
+
+  code() {
+    return `
+    <main class="page">
+      ${retour('accueil', 'Retour')}
+      <h1>Relier au Google Sheet</h1>
+      <p class="aide">Le code d'accès à 6 chiffres est donné par le bureau de l'asso. On ne le tape qu'une seule fois sur ce téléphone.</p>
+      <label class="champ">Code d'accès
+        <input id="code-acces" inputmode="numeric" autocomplete="off" maxlength="6" data-focus>
+      </label>
+      <p class="erreur" id="erreur" role="alert"></p>
+      <button class="btn btn-principal btn-geant" id="valider-code" data-action="valider-code">Valider</button>
     </main>`;
   },
 
@@ -244,9 +334,9 @@ const ECRANS = {
       <section class="bloc">
         <h2>Bénévoles référents</h2>
         <label class="champ">
-          <span class="aide">Vos prénoms (un ou plusieurs)</span>
+          <span class="aide">Vos prénoms</span>
           <input id="benevoles" type="text" autocomplete="off" autocapitalize="words"
-                 placeholder="Ex. : Camille et Timothée" value="${echapper(ui.benevoles)}">
+                 placeholder="Ex. : Elise et Thierry" value="${echapper(ui.benevoles)}">
         </label>
       </section>
 
@@ -318,7 +408,7 @@ const ECRANS = {
   },
 
   montant() {
-    const p = PRODUITS.find((x) => x.id === ui.produitLibre);
+    const p = listeProduits().find((x) => x.id === ui.produitLibre);
     return `
     ${entete()}
     <main class="page">
@@ -571,7 +661,7 @@ const ECRANS = {
           <div><dt>Carte bancaire</dt><dd>${ligneEcart(c.ecartCb)}</dd></div>
         </dl>
       </section>
-      <p class="aide">Merci ! Pensez à ranger la caisse, le fond de caisse et les tirelires.</p>
+      <p class="aide">Merci ! Pensez à ranger la caisse et les tirelires.</p>
       <button class="btn btn-principal btn-geant" data-action="accueil">Terminé</button>
     </main>`;
   },
@@ -622,11 +712,37 @@ function majEcart(champId, zoneId, attendu) {
 }
 
 const ACTIONS = {
-  accueil: () => aller('accueil'),
-  ouverture: () => aller('ouverture', { titre: TITRE_DEFAUT, titreAutre: '', benevoles: '', fondSaisi: null }),
+  accueil: () => aller('accueil', { etatSheet: '' }),
+  code: () => aller('code'),
+
+  async 'valider-code'() {
+    const code = document.getElementById('code-acces').value.trim();
+    if (!/^\d{6}$/.test(code)) return erreur('Le code a 6 chiffres.');
+    const bouton = document.getElementById('valider-code');
+    bouton.disabled = true;
+    bouton.textContent = 'Vérification…';
+    try {
+      const message = await majCarte(code);
+      ecrire(CLES.code, code); // on ne garde le code qu'une fois vérifié par le Sheet
+      aller('accueil', { etatSheet: `Téléphone relié au Sheet. ${message}` });
+    } catch (err) {
+      bouton.disabled = false;
+      bouton.textContent = 'Valider';
+      erreur(messageErreurSheet(err));
+    }
+  },
+
+  'maj-carte'() {
+    ui.etatSheet = 'Mise à jour en cours…';
+    render();
+    rafraichirCarte(true);
+  },
+
+  ouverture: () => (carte ? aller('ouverture', { titre: TITRE_DEFAUT, titreAutre: '', benevoles: '', fondSaisi: null }) : aller('accueil')),
   titre: (d) => aller('ouverture', { titre: d.titre }),
 
   ouvrir() {
+    if (!carte) return aller('accueil'); // sécurité : jamais de caisse sans la carte du Sheet
     const titre = ui.titre === 'Autre' ? ui.titreAutre.trim() : ui.titre;
     if (!titre) return erreur("Indiquez le nom de l'événement.");
     const benevoles = ui.benevoles.trim();
@@ -652,7 +768,7 @@ const ACTIONS = {
   },
 
   ajouter(d) {
-    const p = PRODUITS.find((x) => x.id === d.id);
+    const p = listeProduits().find((x) => x.id === d.id);
     if (p.libre) return aller('montant', { produitLibre: p.id });
     const ligne = ui.panier.find((l) => l.cle === p.id);
     if (ligne) ligne.qte++;
@@ -678,7 +794,7 @@ const ACTIONS = {
   },
 
   'ajouter-montant'() {
-    const p = PRODUITS.find((x) => x.id === ui.produitLibre);
+    const p = listeProduits().find((x) => x.id === ui.produitLibre);
     const montant = versCentimes(document.getElementById('montant').value);
     if (!montant) return erreur('Indiquez un montant (par exemple 2 ou 2,50).');
     ui.panier.push({ cle: nouvelId(), produitId: p.id, nom: p.nom, prix: montant, qte: 1, libre: true });
@@ -783,7 +899,7 @@ const ACTIONS = {
    Affichage
    ===================================================================== */
 const app = document.getElementById('app');
-const ECRANS_SANS_EVENEMENT = ['accueil', 'ouverture', 'resume'];
+const ECRANS_SANS_EVENEMENT = ['accueil', 'ouverture', 'resume', 'code'];
 
 function aller(ecran, changements = {}) {
   Object.assign(ui, changements, { ecran });
@@ -818,7 +934,22 @@ document.addEventListener('input', (e) => {
   }
 });
 
+// Recharge la carte depuis le Sheet. Seulement quand la caisse est fermée :
+// les prix ne doivent pas changer au milieu d'un événement.
+async function rafraichirCarte(afficherErreur) {
+  const code = lire(CLES.code, null);
+  if (!code || evenement) return;
+  try {
+    ui.etatSheet = await majCarte(code);
+  } catch (err) {
+    if (err.message === 'Code d’accès incorrect') localStorage.removeItem(CLES.code); // le code a changé : on le redemande
+    if (afficherErreur || err.message === 'Code d’accès incorrect') ui.etatSheet = messageErreurSheet(err);
+  }
+  if (ui.ecran === 'accueil') render();
+}
+
 render();
+rafraichirCarte(false); // au démarrage, sans message si le wifi est absent
 
 // Active le mode hors ligne (le service worker ne fonctionne qu'en HTTPS ou sur localhost).
 if ('serviceWorker' in navigator) {
