@@ -58,7 +58,7 @@ const dateLongue = (d) => {
 const dateCourte = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 
 // ---------- État de l'appli ----------
-const TITRE_DEFAUT = 'Bar Asso du vendredi';
+const TITRE_DEFAUT = 'Bar Asso';
 let evenement = lire(CLES.evenement, null);
 const panierSauve = lire(CLES.panier, { lignes: [], mode: 'vente' });
 
@@ -181,7 +181,7 @@ function entete() {
       <strong>${echapper(evenement.titre)}</strong>
       <span>${dateCourte(evenement.ouverture)} · ${echapper(evenement.benevoles ?? "")}</span>
     </div>
-    <button class="btn-menu" data-action="menu">☰ Menu</button>
+    <button class="btn-menu" data-action="menu" aria-label="Menu">☰</button>
   </header>`;
 }
 

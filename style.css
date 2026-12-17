@@ -262,8 +262,8 @@ button {
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.5rem 1rem;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
   padding-top: max(0.5rem, env(safe-area-inset-top));
   background: var(--vert);
   color: #fff;
@@ -279,6 +279,7 @@ button {
   line-height: 1.15;
   min-width: 0;
 }
+/* Une seule ligne : un titre très long (saisi avec "Autre") se termine par "…". */
 .entete-texte strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -288,14 +289,19 @@ button {
   font-size: 0.8rem;
   opacity: 0.85;
 }
+/* Bouton carré avec la seule icône ☰ : laisse toute la place au titre de l'événement. */
 .btn-menu {
-  min-height: 52px;
-  padding: 0 1rem;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  padding: 0;
   border: 2px solid #fff;
   border-radius: 14px;
   background: none;
   color: #fff;
+  font-size: 1.6rem;
   font-weight: 700;
+  line-height: 1;
 }
 
 .bandeau-casse {
