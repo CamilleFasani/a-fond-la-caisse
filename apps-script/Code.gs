@@ -10,6 +10,7 @@
    Ce script vit DANS le Google Sheet de l'asso (menu Extensions > Apps Script).
    Il a deux rôles :
    1. installer() : à lancer UNE SEULE FOIS, crée les onglets, la carte et les formules.
+      (mettreAJourMiseEnForme() : pour un Sheet installé avant le 17/12/2026.)
    2. doGet / doPost : le "pont" entre l'appli et le Sheet, une fois le script
       déployé en application Web.
 
@@ -128,6 +129,27 @@ const ENTETES = {
   stock: ['Article', 'Unité', 'Dernier inventaire', 'Quantité à l’inventaire', '+ Livraisons depuis', '− Ventes et casse depuis', '= Stock calculé', 'En contenants (cubis…)'],
 };
 
+// Mise en page de chaque onglet : ligne 1 = explication, ligne 2 = titres, données à partir de la ligne 3.
+const LIGNE_ENTETE = 2;
+const DEBUT = 3;
+
+const DESCRIPTIONS = {
+  articles:
+    '📦 ARTICLES DE STOCK · Ce qu’on compte lors d’un inventaire. Rempli à la main. Ne jamais renommer un article déjà utilisé : en créer un nouveau et passer l’ancien à « non » dans la colonne Actif.',
+  produits:
+    '🍺 CARTE DU BAR · Les boutons de l’appli : prix, ordre d’affichage (1 = en haut de la catégorie) et article de stock retiré à chaque vente. Rempli à la main ; l’appli relit cet onglet.',
+  ventes:
+    '🧾 VENTES · Une ligne par produit vendu, offert ou cassé. Rempli automatiquement par l’appli à la fermeture de la caisse. Ne pas modifier à la main.',
+  evenements:
+    '📅 ÉVÉNEMENTS · Une ligne par événement (soirée ou journée) : caisse, tirelires et CB. Les colonnes « → BasiCompta » sont à reporter par les bénévoles compta. Rempli automatiquement par l’appli.',
+  livraisons:
+    '🚚 LIVRAISONS · À remplir à la main à chaque livraison : date, article (liste déroulante) et quantité dans l’unité de stock (bouteilles, litres, pièces).',
+  inventaires:
+    '🔍 INVENTAIRES · Les comptages réels, avec l’écart par rapport au stock calculé. Rempli automatiquement par l’écran Inventaire de l’appli. Ne pas modifier à la main.',
+  stock:
+    '📊 STOCK · Calculé automatiquement : dernier inventaire + livraisons − ventes et casse. Ne rien saisir ici.',
+};
+
 /* =====================================================================
    1. INSTALLATION (à lancer une seule fois)
    ===================================================================== */
@@ -142,78 +164,122 @@ function installer() {
 
   const anciens = ss.getSheets();
   const f = {};
-  for (const cle of Object.keys(ONGLETS)) {
-    f[cle] = ss.insertSheet(ONGLETS[cle]);
-    const entetes = ENTETES[cle];
-    f[cle].getRange(1, 1, 1, entetes.length).setValues([entetes]).setFontWeight('bold').setBackground('#dcebe5').setWrap(true);
-    f[cle].setFrozenRows(1);
-  }
+  for (const cle of Object.keys(ONGLETS)) f[cle] = ss.insertSheet(ONGLETS[cle]);
   anciens.forEach((s) => ss.deleteSheet(s)); // l'onglet vide créé avec le fichier
 
   // Articles et produits de départ
-  f.articles.getRange(2, 1, ARTICLES.length, 5).setValues(ARTICLES.map((a) => [a[0], a[1], a[2], a[3], 'oui']));
+  f.articles.getRange(DEBUT, 1, ARTICLES.length, 5).setValues(ARTICLES.map((a) => [a[0], a[1], a[2], a[3], 'oui']));
   f.produits
-    .getRange(2, 1, PRODUITS.length, 9)
+    .getRange(DEBUT, 1, PRODUITS.length, 9)
     .setValues(PRODUITS.map((p) => [p[0], p[1], p[2], p[3], p[4], 'oui', p[5], p[6], p[7]]));
 
-  // Listes déroulantes : moins de fautes de frappe
-  const liste = (valeurs) => SpreadsheetApp.newDataValidation().requireValueInList(valeurs, true).build();
-  const listeArticles = SpreadsheetApp.newDataValidation().requireValueInRange(f.articles.getRange('A2:A'), true).build();
-  f.articles.getRange('B2:B').setDataValidation(liste(['bouteille', 'litre', 'pièce']));
-  f.articles.getRange('D2:D').setDataValidation(liste(CATEGORIES));
-  f.articles.getRange('E2:E').setDataValidation(liste(['oui', 'non']));
-  f.produits.getRange('C2:C').setDataValidation(liste(CATEGORIES));
-  f.produits.getRange('F2:G').setDataValidation(liste(['oui', 'non']));
-  f.produits.getRange('H2:H').setDataValidation(listeArticles);
-  f.livraisons.getRange('B2:B').setDataValidation(listeArticles);
-
-  // Formats
-  f.produits.getRange('D2:D').setNumberFormat('0.00 €');
-  f.produits.getRange('I2:I').setNumberFormat('0.000');
-  f.ventes.getRange('A2:A').setNumberFormat('dd/mm/yyyy hh:mm');
-  f.ventes.getRange('J2:K').setNumberFormat('0.00 €');
-  f.evenements.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
-  f.evenements.getRange('E2:F').setNumberFormat('hh:mm');
-  f.evenements.getRange('G2:U').setNumberFormat('0.00 €');
-  f.livraisons.getRange('A2:A').setNumberFormat('dd/mm/yyyy');
-  f.inventaires.getRange('A2:A').setNumberFormat('dd/mm/yyyy hh:mm');
-  f.stock.getRange('C2:C').setNumberFormat('dd/mm/yyyy hh:mm');
-  f.stock.getRange('D2:H').setNumberFormat('0.##');
-
-  // Stock : des formules qui s'étendent toutes seules quand on ajoute un article.
-  // Stock = quantité comptée au dernier inventaire + livraisons depuis − ventes et casse depuis.
-  const dernierInv = (a) => `MAXIFS(Inventaires!A:A, Inventaires!D:D, ${a})`;
-  f.stock.getRange('A2').setFormula('=FILTER(Articles!A2:A, Articles!A2:A<>"", Articles!E2:E<>"non")');
-  f.stock.getRange('B2').setFormula('=BYROW(A2:A, LAMBDA(a, IF(a="", "", XLOOKUP(a, Articles!A:A, Articles!B:B))))');
-  f.stock.getRange('C2').setFormula(`=BYROW(A2:A, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, "", d)))))`);
-  f.stock.getRange('D2').setFormula(
-    `=BYROW(A2:A, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, 0, SUMIFS(Inventaires!E:E, Inventaires!D:D, a, Inventaires!A:A, d))))))`
-  );
-  f.stock.getRange('E2').setFormula(
-    `=BYROW(A2:A, LAMBDA(a, IF(a="", "", SUMIFS(Livraisons!C:C, Livraisons!B:B, a, Livraisons!A:A, ">"&${dernierInv('a')}))))`
-  );
-  f.stock.getRange('F2').setFormula(
-    `=BYROW(A2:A, LAMBDA(a, IF(a="", "", SUMIFS(Ventes!M:M, Ventes!L:L, a, Ventes!A:A, ">"&${dernierInv('a')}))))`
-  );
-  f.stock.getRange('G2').setFormula('=MAP(A2:A, D2:D, E2:E, F2:F, LAMBDA(a, d, e, v, IF(a="", "", d + e - v)))');
-  f.stock
-    .getRange('H2')
-    .setFormula('=MAP(A2:A, G2:G, LAMBDA(a, g, IF(a="", "", LET(c, XLOOKUP(a, Articles!A:A, Articles!C:C), IF(N(c)=0, "", g / c)))))');
+  appliquerReglages(f);
 
   // Onglets remplis par l'appli ou par des formules : un avertissement avant toute modification à la main.
   ['ventes', 'evenements', 'inventaires', 'stock'].forEach((cle) => {
     f[cle].protect().setDescription('Rempli par l’appli À fond la caisse : ne pas modifier à la main').setWarningOnly(true);
   });
-
-  [f.articles, f.produits, f.ventes, f.evenements, f.livraisons, f.inventaires, f.stock].forEach((s) =>
-    s.autoResizeColumns(1, s.getLastColumn())
-  );
   ss.setActiveSheet(f.stock);
 
   // Code d'accès de l'appli : rangé dans les propriétés du script, affiché une seule fois.
   const code = String(Math.floor(100000 + Math.random() * 900000));
   PropertiesService.getScriptProperties().setProperty('CODE_ACCES', code);
   Logger.log('Installation terminée. Code d’accès de l’appli : ' + code + ' (notez-le, il sera demandé une fois par téléphone).');
+}
+
+/* À lancer UNE fois sur un Sheet installé avant le 17/12/2026 (titres sur la ligne 1) :
+   ajoute la ligne d'explication en haut de chaque onglet et élargit les colonnes.
+   Sans danger si on la relance : un onglet déjà à jour n'est pas décalé une 2e fois. */
+function mettreAJourMiseEnForme() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const f = {};
+  for (const cle of Object.keys(ONGLETS)) {
+    f[cle] = ss.getSheetByName(ONGLETS[cle]);
+    if (!f[cle]) throw new Error('Onglet introuvable : ' + ONGLETS[cle] + ' (ne pas renommer les onglets).');
+    const dejaAJour = f[cle].getRange(LIGNE_ENTETE, 1).getValue() === ENTETES[cle][0];
+    if (!dejaAJour) f[cle].insertRowBefore(1); // décale tout d'une ligne vers le bas, données comprises
+  }
+  appliquerReglages(f);
+  Logger.log('Mise en forme terminée.');
+}
+
+// Tout ce qui dépend de la position des lignes : explications, titres, listes, formats, formules.
+// Utilisé par installer() et mettreAJourMiseEnForme().
+function appliquerReglages(f) {
+  for (const cle of Object.keys(ONGLETS)) preparerOnglet(f[cle], cle);
+
+  const d = DEBUT;
+  // Listes déroulantes : moins de fautes de frappe
+  const liste = (valeurs) => SpreadsheetApp.newDataValidation().requireValueInList(valeurs, true).build();
+  const listeArticles = SpreadsheetApp.newDataValidation().requireValueInRange(f.articles.getRange(`A${d}:A`), true).build();
+  f.articles.getRange(`B${d}:B`).setDataValidation(liste(['bouteille', 'litre', 'pièce']));
+  f.articles.getRange(`D${d}:D`).setDataValidation(liste(CATEGORIES));
+  f.articles.getRange(`E${d}:E`).setDataValidation(liste(['oui', 'non']));
+  f.produits.getRange(`C${d}:C`).setDataValidation(liste(CATEGORIES));
+  f.produits.getRange(`F${d}:G`).setDataValidation(liste(['oui', 'non']));
+  f.produits.getRange(`H${d}:H`).setDataValidation(listeArticles);
+  f.livraisons.getRange(`B${d}:B`).setDataValidation(listeArticles);
+
+  // Formats
+  f.produits.getRange(`D${d}:D`).setNumberFormat('0.00 €');
+  f.produits.getRange(`I${d}:I`).setNumberFormat('0.000');
+  f.ventes.getRange(`A${d}:A`).setNumberFormat('dd/mm/yyyy hh:mm');
+  f.ventes.getRange(`J${d}:K`).setNumberFormat('0.00 €');
+  f.evenements.getRange(`B${d}:B`).setNumberFormat('dd/mm/yyyy');
+  f.evenements.getRange(`E${d}:F`).setNumberFormat('hh:mm');
+  f.evenements.getRange(`G${d}:U`).setNumberFormat('0.00 €');
+  f.livraisons.getRange(`A${d}:A`).setNumberFormat('dd/mm/yyyy');
+  f.inventaires.getRange(`A${d}:A`).setNumberFormat('dd/mm/yyyy hh:mm');
+  f.stock.getRange(`C${d}:C`).setNumberFormat('dd/mm/yyyy hh:mm');
+  f.stock.getRange(`D${d}:H`).setNumberFormat('0.##');
+
+  // Stock : des formules qui s'étendent toutes seules quand on ajoute un article.
+  // Stock = quantité comptée au dernier inventaire + livraisons depuis − ventes et casse depuis.
+  const dernierInv = (a) => `MAXIFS(Inventaires!A:A, Inventaires!D:D, ${a})`;
+  const col = (c) => `${c}${d}:${c}`; // ex. "A3:A"
+  f.stock.getRange(`A${d}`).setFormula(`=FILTER(Articles!${col('A')}, Articles!${col('A')}<>"", Articles!${col('E')}<>"non")`);
+  f.stock.getRange(`B${d}`).setFormula(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", XLOOKUP(a, Articles!A:A, Articles!B:B))))`);
+  f.stock.getRange(`C${d}`).setFormula(`=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, "", d)))))`);
+  f.stock.getRange(`D${d}`).setFormula(
+    `=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", LET(d, ${dernierInv('a')}, IF(d=0, 0, SUMIFS(Inventaires!E:E, Inventaires!D:D, a, Inventaires!A:A, d))))))`
+  );
+  f.stock.getRange(`E${d}`).setFormula(
+    `=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", SUMIFS(Livraisons!C:C, Livraisons!B:B, a, Livraisons!A:A, ">"&${dernierInv('a')}))))`
+  );
+  f.stock.getRange(`F${d}`).setFormula(
+    `=BYROW(${col('A')}, LAMBDA(a, IF(a="", "", SUMIFS(Ventes!M:M, Ventes!L:L, a, Ventes!A:A, ">"&${dernierInv('a')}))))`
+  );
+  f.stock.getRange(`G${d}`).setFormula(`=MAP(${col('A')}, ${col('D')}, ${col('E')}, ${col('F')}, LAMBDA(a, q, e, v, IF(a="", "", q + e - v)))`);
+  f.stock
+    .getRange(`H${d}`)
+    .setFormula(`=MAP(${col('A')}, ${col('G')}, LAMBDA(a, g, IF(a="", "", LET(c, XLOOKUP(a, Articles!A:A, Articles!C:C), IF(N(c)=0, "", g / c)))))`);
+}
+
+// Ligne 1 : l'explication de l'onglet. Ligne 2 : les titres sur une seule ligne. Colonnes assez larges.
+function preparerOnglet(f, cle) {
+  const entetes = ENTETES[cle];
+  const n = entetes.length;
+
+  f.getRange(LIGNE_ENTETE, 1, 1, n).setValues([entetes]).setFontWeight('bold').setBackground('#dcebe5').setWrap(false);
+  f.setFrozenRows(LIGNE_ENTETE);
+
+  // Largeur : assez pour le titre et pour les valeurs déjà présentes (environ 7,5 pixels par caractère).
+  const valeurs = f.getLastRow() >= DEBUT ? f.getRange(DEBUT, 1, f.getLastRow() - DEBUT + 1, n).getDisplayValues() : [];
+  let largeurTotale = 0;
+  entetes.forEach((titre, i) => {
+    const plusLong = Math.max(titre.length, ...valeurs.map((ligne) => String(ligne[i]).length));
+    const largeur = Math.min(320, Math.max(90, Math.round(plusLong * 7.5) + 30));
+    f.setColumnWidth(i + 1, largeur);
+    largeurTotale += largeur;
+  });
+
+  // Explication sur toute la largeur des colonnes utilisées, renvoyée à la ligne si besoin.
+  const texte = DESCRIPTIONS[cle];
+  const nbLignes = Math.max(1, Math.ceil((texte.length * 7) / largeurTotale));
+  f.getRange(1, 1, 1, n).breakApart().merge()
+    .setValue(texte).setWrap(true).setVerticalAlignment('middle')
+    .setFontStyle('italic').setFontColor('#0c4739').setBackground('#fff7d6');
+  f.setRowHeight(1, nbLignes * 18 + 14);
 }
 
 /* =====================================================================
@@ -262,7 +328,7 @@ function verifierCode(code) {
 }
 
 const onglet = (cle) => SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLETS[cle]);
-const lignes = (cle) => onglet(cle).getDataRange().getValues().slice(1); // sans la ligne d'en-têtes
+const lignes = (cle) => onglet(cle).getDataRange().getValues().slice(LIGNE_ENTETE); // sans l'explication ni les titres
 
 function lireProduits() {
   return lignes('produits')

@@ -46,6 +46,17 @@ Coller la nouvelle version de `Code.gs`, enregistrer, puis :
 **Déployer → Gérer les déploiements → crayon (Modifier) → Version : Nouvelle version → Déployer.**
 L'URL reste la même. (Un « Nouveau déploiement » créerait une **nouvelle** URL, et l'appli ne la connaîtrait pas.)
 
+## 6. Mise à jour du 17/12/2026 : explications et largeur des colonnes
+
+Pour un Sheet installé **avant** cette date (les titres sont sur la ligne 1) :
+
+1. Coller la nouvelle version de `Code.gs` et enregistrer.
+2. Dans la liste des fonctions, choisir **mettreAJourMiseEnForme**, puis **Exécuter**.
+   - Chaque onglet reçoit une **ligne d'explication** en haut (ligne 1, fond jaune). Les titres passent en ligne 2, sur une seule ligne, et les colonnes sont élargies.
+   - Les données déjà présentes descendent d'une ligne, rien n'est perdu.
+   - Si on la relance, un onglet déjà à jour n'est pas décalé une deuxième fois.
+3. **Tout de suite après**, déployer une nouvelle version (section 5). Sinon l'ancienne version publiée lirait la ligne des titres comme si c'était un produit.
+
 ## Les onglets en bref
 
 | Onglet | Qui le remplit |
