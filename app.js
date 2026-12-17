@@ -285,6 +285,7 @@ const ECRANS = {
           ? `<button class="btn btn-principal btn-geant" data-action="ouverture">Ouvrir la caisse</button>${blocSheet()}`
           : blocSansCarte()
       }
+      <p class="version" id="version"></p>
     </main>`;
   },
 
@@ -911,6 +912,7 @@ function render() {
   if (!evenement && !ECRANS_SANS_EVENEMENT.includes(ui.ecran)) ui.ecran = 'accueil';
   app.innerHTML = ECRANS[ui.ecran]();
   app.querySelector('[data-focus]')?.focus();
+  if (ui.ecran === 'accueil') afficherVersion();
 }
 
 // Un seul écouteur pour tous les boutons (on appelle ça la "délégation d'événements").
@@ -953,5 +955,20 @@ rafraichirCarte(false); // au démarrage, sans message s'il n'y a pas de réseau
 
 // Active le mode hors ligne (le service worker ne fonctionne qu'en HTTPS ou sur localhost).
 if ('serviceWorker' in navigator) {
+  // Quand une nouvelle version vient de s'installer, on recharge la page pour l'afficher tout de suite.
+  // Pas pendant une caisse ouverte : la nouvelle version sera prise au prochain lancement.
+  const dejaUneVersion = Boolean(navigator.serviceWorker.controller); // faux à la toute première visite
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (dejaUneVersion && !evenement) location.reload();
+  });
   navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// Numéro de version en bas de l'accueil : c'est le nom du cache du service worker (ex. "afc-v16").
+// Pratique pour vérifier qu'un téléphone a bien la dernière version.
+async function afficherVersion() {
+  const zone = document.getElementById('version');
+  if (!zone || !('caches' in window)) return;
+  const noms = (await caches.keys()).filter((n) => n.startsWith('afc-'));
+  zone.textContent = noms.length ? `Version ${Math.max(...noms.map((n) => Number(n.replace('afc-v', ''))))}` : '';
 }

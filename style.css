@@ -713,3 +713,10 @@ button {
   margin: 1rem 0 0;
   font-weight: 700;
 }
+
+/* ---------- Numéro de version (bas de l'accueil) ---------- */
+.version {
+  margin-top: 2rem;
+  font-size: 0.8rem;
+  color: var(--texte-doux);
+}

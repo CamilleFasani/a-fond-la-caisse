@@ -3,7 +3,7 @@
 //
 // IMPORTANT : à chaque modification d'un fichier, augmenter le numéro de version ci-dessous,
 // sinon les téléphones continueront d'afficher l'ancienne version gardée en cache.
-const CACHE = 'afc-v15';
+const CACHE = 'afc-v16';
 
 const FICHIERS = [
   './',
@@ -23,7 +23,12 @@ const FICHIERS = [
 
 // Installation : on télécharge et on range tous les fichiers dans le cache.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FICHIERS)));
+  // { cache: 'reload' } : on va chercher chaque fichier sur le serveur, sans passer par la mémoire du navigateur.
+  // Sans ça, GitHub Pages autorisant 10 minutes de mémoire (max-age=600), la nouvelle version pouvait
+  // enregistrer d'anciens fichiers, et le téléphone restait bloqué sur l'ancienne appli.
+  e.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(FICHIERS.map((f) => new Request(f, { cache: 'reload' }))))
+  );
   self.skipWaiting();
 });
 
