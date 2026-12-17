@@ -16,6 +16,8 @@ const CLES = {
   fond: 'afc.dernierFond',    // le dernier fond de caisse, pour pré-remplir
   code: 'afc.code',           // le code d'accès au Sheet, tapé une fois sur ce téléphone
   carte: 'afc.carte',         // la dernière carte reçue du Sheet (copie pour le hors-ligne)
+  inventaire: 'afc.inventaire', // l'inventaire en cours de comptage (brouillon)
+  envois: 'afc.envois',       // les envois au Sheet pas encore partis (file d'attente)
 };
 
 function lire(cle, defaut) {
@@ -192,7 +194,13 @@ function blocSheet() {
     return `<button class="btn btn-lien" data-action="code">📋 Récupérer la carte</button>${etat}`;
   }
   const date = carte ? `Carte du ${dateCourte(carte.date)} à ${heure(carte.date)}` : 'Carte pas encore reçue du Sheet';
+  const nb = fileEnvois().length;
+  const attente = nb
+    ? `<p class="aide">⏳ ${nb} envoi${nb > 1 ? 's' : ''} en attente pour le Sheet.</p>
+       <button class="btn btn-secondaire btn-bloc" data-action="envoyer">📤 Réessayer l’envoi</button>`
+    : '';
   return `
+    ${attente}
     <button class="btn btn-lien" data-action="maj-carte">🔄 Mettre à jour la carte</button>
     <p class="aide">${date}</p>${etat}`;
 }
@@ -271,6 +279,143 @@ function messageErreurSheet(err) {
 }
 
 /* =====================================================================
+   Envois au Sheet (file d'attente)
+   ===================================================================== */
+// Chaque envoi est d'abord rangé dans le téléphone, puis envoyé. Sans réseau, il reste dans la file
+// et repart tout seul plus tard (au prochain lancement ou quand le réseau revient).
+// Le Sheet reconnaît un envoi déjà reçu grâce à son id : renvoyer deux fois ne crée pas de doublon.
+const fileEnvois = () => lire(CLES.envois, []);
+function ajouterEnvoi(type, contenu) {
+  ecrire(CLES.envois, [...fileEnvois(), { type, id: contenu.id, contenu }]);
+}
+
+let envoisEnCours = false;
+async function envoyerFile() {
+  const code = lire(CLES.code, null);
+  if (!code) throw new Error('Code d’accès incorrect');
+  for (const envoi of fileEnvois()) {
+    // Corps en texte simple : le navigateur l'envoie sans vérification CORS préalable, que Apps Script ne gère pas.
+    const reponse = await fetch(URL_SHEET, {
+      method: 'POST',
+      body: JSON.stringify({ code, type: envoi.type, [envoi.type]: envoi.contenu }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const resultat = await reponse.json();
+    if (!resultat.ok) throw new Error(resultat.erreur);
+    ecrire(CLES.envois, fileEnvois().filter((e) => e.id !== envoi.id)); // reçu : on le retire de la file
+  }
+}
+
+// Lance les envois en attente et renvoie un message pour l'accueil ('' s'il n'y avait rien à envoyer).
+async function lancerEnvois() {
+  if (envoisEnCours || fileEnvois().length === 0) return '';
+  envoisEnCours = true;
+  try {
+    await envoyerFile();
+    return '✓ Inventaire bien reçu par le Sheet.';
+  } catch (err) {
+    if (err.message === 'Code d’accès incorrect') {
+      localStorage.removeItem(CLES.code);
+      return 'Le code d’accès a changé : appuie sur « Récupérer la carte » pour le retaper. L’inventaire est gardé.';
+    }
+    return '⏳ Pas de réseau : l’inventaire est gardé dans le téléphone et partira tout seul plus tard.';
+  } finally {
+    envoisEnCours = false;
+  }
+}
+
+/* =====================================================================
+   Inventaire
+   ===================================================================== */
+// On compte dans l'unité du stock : litres pour le vin et le jus, bouteilles, pièces.
+// Pour les articles en contenants (cubis, bouteilles de sirop), on compte les pleins
+// puis on estime l'entamé (¼, ½, ¾) : l'appli fait la conversion.
+const NOM_UNITE = { litre: 'L', bouteille: 'bouteilles', pièce: 'pièces' };
+const nomUnite = (u) => NOM_UNITE[u] ?? u;
+const FRACTIONS = [
+  [0, '0'],
+  [0.25, '¼'],
+  [0.5, '½'],
+  [0.75, '¾'],
+];
+const FORMAT_NOMBRE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+
+// Texte saisi → nombre. null = champ vide ; NaN = saisie invalide.
+function versNombre(texte) {
+  const t = String(texte ?? '').trim().replace(',', '.');
+  if (t === '') return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+// Le brouillon est enregistré à chaque saisie : compter la réserve prend du temps,
+// l'appli peut se fermer entre-temps sans rien perdre.
+let brouillon = lire(CLES.inventaire, null); // { benevoles, saisies: { [article]: { valeur, entame } } }
+const sauverBrouillon = () => ecrire(CLES.inventaire, brouillon);
+const articlesInventaire = () => carte?.articles ?? [];
+const brouillonCommence = () => Boolean(brouillon && (brouillon.benevoles || Object.keys(brouillon.saisies).length));
+
+// Quantité comptée, dans l'unité du stock. null = article pas compté.
+function quantiteComptee(article) {
+  const s = brouillon.saisies[article.nom];
+  if (!s) return null;
+  const n = versNombre(s.valeur);
+  if (!article.contenance) return n;
+  if (n === null && s.entame == null) return null;
+  if (Number.isNaN(n)) return NaN;
+  return ((n ?? 0) + (s.entame ?? 0)) * article.contenance;
+}
+
+function texteQuantite(article) {
+  const q = quantiteComptee(article);
+  if (q === null) return '';
+  if (Number.isNaN(q)) return 'Nombre à corriger';
+  return `= ${FORMAT_NOMBRE.format(q)} ${nomUnite(article.unite)}`;
+}
+
+function ligneInventaire(article) {
+  const i = articlesInventaire().indexOf(article);
+  const s = brouillon.saisies[article.nom] ?? {};
+  if (!article.contenance) {
+    return `
+      <div class="ligne-inv">
+        <label class="ligne-inv-nom" for="inv-${i}">${echapper(article.nom)}</label>
+        <div class="champ-montant champ-inv">
+          <input id="inv-${i}" data-inv="${i}" inputmode="decimal" autocomplete="off" value="${echapper(s.valeur ?? '')}">
+          <span class="suffixe">${nomUnite(article.unite)}</span>
+        </div>
+      </div>`;
+  }
+  const cubis = article.unite === 'litre';
+  const pleins = cubis ? `Cubis pleins (${FORMAT_NOMBRE.format(article.contenance)} L)` : 'Bouteilles pleines';
+  return `
+    <div class="ligne-inv">
+      <p class="ligne-inv-nom">${echapper(article.nom)}</p>
+      <label class="champ champ-inv-plein">${pleins}
+        <input id="inv-${i}" data-inv="${i}" inputmode="numeric" autocomplete="off" value="${echapper(s.valeur ?? '')}">
+      </label>
+      <p class="aide">${cubis ? 'Cubis entamé' : 'Bouteille entamée'} :</p>
+      <div class="fractions">
+        ${FRACTIONS.map(
+          ([v, t]) =>
+            `<button class="btn btn-choix btn-fraction" data-action="entame" data-i="${i}" data-v="${v}" aria-pressed="${s.entame === v}">${t}</button>`
+        ).join('')}
+      </div>
+      <p class="aide total-inv" id="total-inv-${i}">${texteQuantite(article)}</p>
+    </div>`;
+}
+
+// Met à jour le total d'une ligne sans redessiner l'écran (pour garder le clavier et la position).
+function majLigneInventaire(i) {
+  const article = articlesInventaire()[i];
+  const zone = document.getElementById(`total-inv-${i}`);
+  if (zone) zone.textContent = texteQuantite(article);
+  document.querySelectorAll(`.btn-fraction[data-i="${i}"]`).forEach((b) => {
+    b.setAttribute('aria-pressed', String(brouillon.saisies[article.nom]?.entame === Number(b.dataset.v)));
+  });
+}
+
+/* =====================================================================
    Les écrans
    ===================================================================== */
 const ECRANS = {
@@ -282,10 +427,54 @@ const ECRANS = {
       <p class="sous-titre">La caisse du bar de Capello'Bulles</p>
       ${
         carte
-          ? `<button class="btn btn-principal btn-geant" data-action="ouverture">Ouvrir la caisse</button>${blocSheet()}`
+          ? `<button class="btn btn-principal btn-geant" data-action="ouverture">Ouvrir la caisse</button>
+             ${
+               articlesInventaire().length
+                 ? `<button class="btn btn-secondaire btn-geant" data-action="inventaire">📦 ${brouillonCommence() ? 'Reprendre l’inventaire' : 'Faire l’inventaire'}</button>`
+                 : ''
+             }
+             ${blocSheet()}`
           : blocSansCarte()
       }
       <p class="version" id="version"></p>
+    </main>`;
+  },
+
+  inventaire() {
+    const groupes = CATEGORIES.map((c) => ({
+      c,
+      articles: articlesInventaire().filter((a) => (ID_CATEGORIES.includes(a.categorie) ? a.categorie : 'autres') === c.id),
+    })).filter((g) => g.articles.length);
+    return `
+    <main class="page">
+      ${retour('accueil', 'Retour')}
+      <h1>Inventaire</h1>
+      <p class="date">📅 ${dateLongue(new Date())}</p>
+
+      <section class="bloc">
+        <h2>Qui compte ?</h2>
+        <label class="champ">
+          <span class="aide">Vos prénoms</span>
+          <input id="inv-benevoles" type="text" autocomplete="off" autocapitalize="words"
+                 placeholder="Ex. : Elise et Thierry" value="${echapper(brouillon.benevoles)}">
+        </label>
+      </section>
+
+      <p class="rappel">Compte ce qu'il y a vraiment dans la réserve et au bar. Laisse vide un article que tu ne comptes pas.</p>
+
+      ${groupes
+        .map(
+          ({ c, articles }) => `
+        <section class="bloc">
+          <h2>${c.emoji} ${c.nom}</h2>
+          ${articles.map(ligneInventaire).join('')}
+        </section>`
+        )
+        .join('')}
+
+      <p class="erreur" id="erreur" role="alert"></p>
+      <button class="btn btn-principal btn-geant" data-action="envoyer-inventaire">📤 Envoyer l'inventaire</button>
+      <button class="btn btn-lien" data-action="effacer-inventaire">Effacer ce comptage</button>
     </main>`;
   },
 
@@ -662,7 +851,7 @@ const ECRANS = {
           <div><dt>Carte bancaire</dt><dd>${ligneEcart(c.ecartCb)}</dd></div>
         </dl>
       </section>
-      <p class="aide">Merci ! Pense à ranger la caisse et les tirelires.</p>
+      <p class="aide">Merci ! Pense à ranger la caisse.</p>
       <button class="btn btn-principal btn-geant" data-action="accueil">Terminé</button>
     </main>`;
   },
@@ -726,11 +915,68 @@ const ACTIONS = {
       const message = await majCarte(code);
       ecrire(CLES.code, code); // on ne garde le code qu'une fois vérifié par le Sheet
       aller('accueil', { etatSheet: message });
+      const envoi = await lancerEnvois(); // un inventaire attendait peut-être ce code
+      if (envoi && ui.ecran === 'accueil') aller('accueil', { etatSheet: envoi });
     } catch (err) {
       bouton.disabled = false;
       bouton.textContent = 'Valider';
       erreur(messageErreurSheet(err));
     }
+  },
+
+  inventaire() {
+    if (!brouillon) {
+      brouillon = { benevoles: '', saisies: {} };
+      sauverBrouillon();
+    }
+    aller('inventaire');
+  },
+
+  entame(d) {
+    const article = articlesInventaire()[Number(d.i)];
+    const saisie = (brouillon.saisies[article.nom] ??= {});
+    const v = Number(d.v);
+    saisie.entame = saisie.entame === v ? null : v; // un 2e appui sur le même bouton l'enlève
+    sauverBrouillon();
+    majLigneInventaire(Number(d.i));
+  },
+
+  'effacer-inventaire'() {
+    if (!confirm('Effacer tout ce comptage ? Rien ne sera envoyé au Sheet.')) return;
+    brouillon = null;
+    localStorage.removeItem(CLES.inventaire);
+    aller('accueil', { etatSheet: '' });
+  },
+
+  async 'envoyer-inventaire'() {
+    const benevoles = brouillon.benevoles.trim();
+    if (!benevoles) return erreur('Indique le prénom des bénévoles qui comptent (en haut de l’écran).');
+    const lignes = [];
+    for (const article of articlesInventaire()) {
+      const q = quantiteComptee(article);
+      if (Number.isNaN(q)) return erreur(`Nombre à corriger pour « ${article.nom} ».`);
+      if (q !== null) lignes.push({ article: article.nom, quantite: Math.round(q * 1000) / 1000 });
+    }
+    if (lignes.length === 0) return erreur('Aucun article compté.');
+    const total = articlesInventaire().length;
+    const question =
+      lignes.length < total
+        ? `Envoyer l'inventaire ? ${lignes.length} article(s) compté(s) sur ${total}. Les articles laissés vides ne sont pas modifiés dans le stock.`
+        : `Envoyer l'inventaire des ${total} articles ?`;
+    if (!confirm(question)) return;
+    // On range l'inventaire dans la file AVANT d'effacer le brouillon : rien ne peut se perdre entre les deux.
+    ajouterEnvoi('inventaire', { id: nouvelId(), date: new Date().toISOString(), benevoles, lignes });
+    brouillon = null;
+    localStorage.removeItem(CLES.inventaire);
+    aller('accueil', { etatSheet: 'Envoi en cours…' });
+    const message = await lancerEnvois();
+    if (ui.ecran === 'accueil') aller('accueil', { etatSheet: message });
+  },
+
+  async envoyer() {
+    aller('accueil', { etatSheet: 'Envoi en cours…' });
+    const message = await lancerEnvois();
+    if (ui.ecran === 'accueil') aller('accueil', { etatSheet: message });
   },
 
   'maj-carte'() {
@@ -900,7 +1146,7 @@ const ACTIONS = {
    Affichage
    ===================================================================== */
 const app = document.getElementById('app');
-const ECRANS_SANS_EVENEMENT = ['accueil', 'ouverture', 'resume', 'code'];
+const ECRANS_SANS_EVENEMENT = ['accueil', 'ouverture', 'resume', 'code', 'inventaire'];
 
 function aller(ecran, changements = {}) {
   Object.assign(ui, changements, { ecran });
@@ -929,6 +1175,16 @@ document.addEventListener('input', (e) => {
   else if (id === 'titre-autre') ui.titreAutre = e.target.value;
   else if (id === 'benevoles') ui.benevoles = e.target.value;
   else if (id === 'recu') majRendu();
+  else if (id === 'inv-benevoles') {
+    brouillon.benevoles = e.target.value;
+    sauverBrouillon();
+  } else if (e.target.dataset.inv !== undefined) {
+    const i = Number(e.target.dataset.inv);
+    const article = articlesInventaire()[i];
+    (brouillon.saisies[article.nom] ??= {}).valeur = e.target.value;
+    sauverBrouillon();
+    majLigneInventaire(i);
+  }
   if (['compte-especes', 'compte-cb', 'tirelire-cochon', 'tirelire-chat'].includes(id)) {
     const b = bilan();
     majEcart('compte-especes', 'ecart-especes', b.especesAttendues);
@@ -950,8 +1206,17 @@ async function rafraichirCarte(afficherErreur) {
   if (ui.ecran === 'accueil') render();
 }
 
+// Envoie ce qui attend dans la file, sans message s'il n'y a toujours pas de réseau.
+async function envoisAuDemarrage() {
+  const message = await lancerEnvois();
+  if (message && !message.startsWith('⏳')) ui.etatSheet = message;
+  if (ui.ecran === 'accueil') render();
+}
+
 render();
 rafraichirCarte(false); // au démarrage, sans message s'il n'y a pas de réseau
+envoisAuDemarrage();
+window.addEventListener('online', envoisAuDemarrage); // le réseau revient : on retente
 
 // Active le mode hors ligne (le service worker ne fonctionne qu'en HTTPS ou sur localhost).
 if ('serviceWorker' in navigator) {

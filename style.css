@@ -726,3 +726,45 @@ button {
   font-size: 0.8rem;
   color: var(--texte-doux);
 }
+
+/* ---------- Inventaire ---------- */
+.ligne-inv {
+  padding: 0.9rem 0;
+  border-bottom: 1px solid #d7e1de;
+}
+.ligne-inv-nom {
+  display: block;
+  margin: 0 0 0.4rem;
+  font-weight: 700;
+}
+.champ-inv {
+  margin-top: 0;
+}
+.champ-inv input {
+  padding-right: 7.5rem; /* place pour l'unité (« bouteilles ») */
+}
+.champ-inv .suffixe {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--texte-doux);
+}
+.champ-inv-plein {
+  margin-top: 0;
+  font-weight: 600;
+}
+.fractions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+.btn-fraction {
+  justify-content: center;
+  font-size: 1.4rem;
+}
+.btn-fraction[aria-pressed='true']::before {
+  content: none; /* pas de ✓ : le bouton est trop petit, la couleur suffit */
+}
+.total-inv {
+  font-weight: 700;
+  color: var(--vert);
+}
