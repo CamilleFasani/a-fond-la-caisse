@@ -113,7 +113,33 @@ function bilan() {
     }
   }
   b.especesAttendues = evenement.fond + b.especes;
+  // "A. Total ventes d'après le pointage" : ce qui est vendu au bar, sans les adhésions ni les offerts.
+  b.ventesBar = b.especes + b.cb - b.adhEspeces - b.adhCb;
   return b;
+}
+
+const contientAdhesion = () => ui.panier.some((l) => l.produitId === 'adhesion');
+
+// Les calculs de la fiche "Ventes d'après les recettes" du journal, avec les mêmes lettres (B à F3).
+// Ils ne sont pas affichés dans l'appli : ils sont enregistrés pour l'onglet Événements du Sheet (V1b).
+// Renvoie null tant qu'un des montants à compter n'est pas saisi.
+function calculsCompta(b, saisies) {
+  const { especesComptees, cochon, chat, monetico } = saisies;
+  if ([especesComptees, cochon, chat].includes(null)) return null;
+  const B = evenement.fond;
+  const C = especesComptees + cochon + chat; // total caisse "tout inclus" (caisse + tirelires)
+  const D = C - B;
+  const E = monetico ?? b.cb; // si le total Monetico n'est pas saisi, on prend celui de l'appli
+  const F = D + E;
+  const adhesions = cochon + b.adhCb;
+  const cafe = chat;
+  const F3 = F - adhesions - cafe;
+  return { A: b.ventesBar, B, C, D, E, F, adhesions, cafe, F3, ecart: F3 - b.ventesBar };
+}
+
+function lireSaisiesFermeture() {
+  const val = (id) => versCentimes(document.getElementById(id)?.value);
+  return { especesComptees: val('compte-especes'), cochon: val('tirelire-cochon'), chat: val('tirelire-chat'), monetico: val('compte-cb') };
 }
 
 function enregistrer(type, paiement, extra = {}) {
@@ -298,6 +324,12 @@ const ECRANS = {
     <main class="page">
       ${retour('retour-montant', 'Retour')}
       <h1 class="titre-ecran">${p.nom}</h1>
+      ${
+        p.id === 'adhesion'
+          ? `<p class="rappel">💳 Seulement pour une adhésion payée <strong>par carte</strong>, avec les consommations.<br>
+               🐷 En espèces, l'adhérent met l'argent dans la <strong>tirelire cochon</strong>.</p>`
+          : ''
+      }
       <p class="aide">Indiquez le montant :</p>
       <label class="champ-montant">
         <span class="visuellement-cache">Montant en euros</span>
@@ -468,6 +500,12 @@ const ECRANS = {
 
   fermeture() {
     const b = bilan();
+    const champ = (id, libelle) => `
+        <label class="champ-montant">
+          <span class="visuellement-cache">${libelle}, en euros</span>
+          <input id="${id}" inputmode="decimal" autocomplete="off" placeholder="0,00">
+          <span class="suffixe">€</span>
+        </label>`;
     return `
     ${entete()}
     <main class="page">
@@ -475,19 +513,24 @@ const ECRANS = {
       <h1 class="titre-ecran">Fermer la caisse</h1>
 
       <section class="carte">
-        <h2>💶 Espèces</h2>
+        <h2>💶 Caisse</h2>
         <dl class="calcul">
           <div><dt>Fond de caisse</dt><dd>${euros(evenement.fond)}</dd></div>
           <div><dt>+ Ventes en espèces</dt><dd>${euros(b.especes)}</dd></div>
           <div class="somme"><dt>= Doit être dans la caisse</dt><dd>${euros(b.especesAttendues)}</dd></div>
         </dl>
-        <p class="aide">Comptez l'argent de la caisse :</p>
-        <label class="champ-montant">
-          <span class="visuellement-cache">Espèces comptées, en euros</span>
-          <input id="compte-especes" inputmode="decimal" autocomplete="off" placeholder="0,00">
-          <span class="suffixe">€</span>
-        </label>
+        <p class="aide">Comptez l'argent de la caisse (sans les tirelires) :</p>
+        ${champ('compte-especes', 'Espèces comptées dans la caisse')}
         <p id="ecart-especes" class="ecart" aria-live="polite"></p>
+      </section>
+
+      <section class="carte">
+        <h2>🐷 Tirelires</h2>
+        <p class="aide">Comptez chaque tirelire (0 si elle est vide) :</p>
+        <p class="sous-champ">🐷 Cochon : adhésions en espèces</p>
+        ${champ('tirelire-cochon', 'Tirelire cochon')}
+        <p class="sous-champ">🐱 Chat : café libre-service</p>
+        ${champ('tirelire-chat', 'Tirelire chat')}
       </section>
 
       <section class="carte">
@@ -495,21 +538,15 @@ const ECRANS = {
         <dl class="calcul">
           <div><dt>Ventes CB</dt><dd>${euros(b.cb)}</dd></div>
         </dl>
-        <p class="aide">Total affiché par l'appli TPE :</p>
-        <label class="champ-montant">
-          <span class="visuellement-cache">Total de l'appli TPE, en euros</span>
-          <input id="compte-cb" inputmode="decimal" autocomplete="off" placeholder="0,00">
-          <span class="suffixe">€</span>
-        </label>
+        <p class="aide">Total affiché sur Monetico :</p>
+        ${champ('compte-cb', 'Total Monetico')}
         <p id="ecart-cb" class="ecart" aria-live="polite"></p>
       </section>
 
       <section class="carte">
-        <h2>📋 Pour la compta</h2>
+        <h2>ℹ️ Pour information</h2>
         <dl class="calcul">
           <div><dt>Nombre de ventes</dt><dd>${b.nbVentes}</dd></div>
-          <div><dt>dont adhésions en espèces</dt><dd>${euros(b.adhEspeces)}</dd></div>
-          <div><dt>dont adhésions en CB</dt><dd>${euros(b.adhCb)}</dd></div>
           <div><dt>Offerts</dt><dd>${b.nbOfferts} art. (${euros(b.offert)})</dd></div>
           <div><dt>Casse</dt><dd>${b.nbCasse} art.</dd></div>
         </dl>
@@ -530,11 +567,11 @@ const ECRANS = {
       <h1>Caisse fermée</h1>
       <section class="carte">
         <dl class="calcul">
-          <div><dt>Espèces</dt><dd>${ligneEcart(c.ecartEspeces)}</dd></div>
+          <div><dt>Caisse (espèces)</dt><dd>${ligneEcart(c.ecartEspeces)}</dd></div>
           <div><dt>Carte bancaire</dt><dd>${ligneEcart(c.ecartCb)}</dd></div>
         </dl>
       </section>
-      <p class="aide">Merci ! Pensez à ranger la caisse et le fond de caisse.</p>
+      <p class="aide">Merci ! Pensez à ranger la caisse, le fond de caisse et les tirelires.</p>
       <button class="btn btn-principal btn-geant" data-action="accueil">Terminé</button>
     </main>`;
   },
@@ -666,7 +703,10 @@ const ACTIONS = {
     aller('categories');
   },
 
-  especes: () => aller('especes'),
+  especes() {
+    if (contientAdhesion()) return alert("Les adhésions en espèces vont dans la tirelire cochon.\nRetirez l'adhésion du panier, puis encaissez le reste.");
+    aller('especes');
+  },
   recu(d) {
     document.getElementById('recu').value = versSaisie(Number(d.montant));
     majRendu();
@@ -680,6 +720,7 @@ const ACTIONS = {
   cb: () => aller('cb'),
   'valider-cb': () => enregistrer('vente', 'cb'),
   offert() {
+    if (contientAdhesion()) return alert("Une adhésion ne peut pas être offerte. Retirez-la du panier.");
     if (!confirm(`Offrir ces produits (valeur ${euros(totalPanier())}) ?`)) return;
     enregistrer('vente', 'offert');
   },
@@ -712,18 +753,18 @@ const ACTIONS = {
   fermeture: () => aller('fermeture'),
   cloturer() {
     const b = bilan();
-    const especesComptees = versCentimes(document.getElementById('compte-especes').value);
-    if (especesComptees === null) return erreur("Comptez la caisse et indiquez le montant d'espèces.");
-    const cbTpe = versCentimes(document.getElementById('compte-cb').value); // facultatif
+    const saisies = lireSaisiesFermeture();
+    if (saisies.especesComptees === null) return erreur("Comptez la caisse et indiquez le montant d'espèces.");
+    if (saisies.cochon === null || saisies.chat === null) return erreur('Comptez les deux tirelires (0 si elles sont vides).');
     if (ui.panier.length && !confirm('Il reste un panier non encaissé. Il sera perdu. Continuer ?')) return;
     if (!confirm('Fermer la caisse ? Vous ne pourrez plus ajouter de ventes à cet événement.')) return;
     evenement.cloture = {
       date: new Date().toISOString(),
       ...b,
-      especesComptees,
-      ecartEspeces: especesComptees - b.especesAttendues,
-      cbTpe,
-      ecartCb: cbTpe === null ? null : cbTpe - b.cb,
+      ...saisies,
+      ecartEspeces: saisies.especesComptees - b.especesAttendues,
+      ecartCb: saisies.monetico === null ? null : saisies.monetico - b.cb,
+      compta: calculsCompta(b, saisies),
     };
     const archives = lire(CLES.archives, []);
     archives.push(evenement);
@@ -770,8 +811,11 @@ document.addEventListener('input', (e) => {
   else if (id === 'titre-autre') ui.titreAutre = e.target.value;
   else if (id === 'benevoles') ui.benevoles = e.target.value;
   else if (id === 'recu') majRendu();
-  else if (id === 'compte-especes') majEcart('compte-especes', 'ecart-especes', bilan().especesAttendues);
-  else if (id === 'compte-cb') majEcart('compte-cb', 'ecart-cb', bilan().cb);
+  if (['compte-especes', 'compte-cb', 'tirelire-cochon', 'tirelire-chat'].includes(id)) {
+    const b = bilan();
+    majEcart('compte-especes', 'ecart-especes', b.especesAttendues);
+    majEcart('compte-cb', 'ecart-cb', b.cb);
+  }
 });
 
 render();
