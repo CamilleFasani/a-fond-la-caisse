@@ -312,13 +312,17 @@ async function lancerEnvois() {
   envoisEnCours = true;
   try {
     await envoyerFile();
-    return '✓ Inventaire bien reçu par le Sheet.';
+    return '✓ Bien reçu par le Sheet.';
   } catch (err) {
     if (err.message === 'Code d’accès incorrect') {
       localStorage.removeItem(CLES.code);
-      return 'Le code d’accès a changé : appuie sur « Récupérer la carte » pour le retaper. L’inventaire est gardé.';
+      return 'Le code d’accès a changé : appuie sur « Récupérer la carte » pour le retaper. Rien n’est perdu.';
     }
-    return '⏳ Pas de réseau : l’inventaire est gardé dans le téléphone et partira tout seul plus tard.';
+    // Le Sheet a répondu, mais avec une erreur (onglet renommé, bug du script…) : on le dit clairement.
+    if (!['TypeError', 'TimeoutError', 'AbortError', 'SyntaxError'].includes(err.name)) {
+      return `⚠️ Le Sheet a refusé l’envoi (${err.message}). C’est gardé dans le téléphone : préviens la personne qui gère le Sheet.`;
+    }
+    return '⏳ Pas de réseau : c’est gardé dans le téléphone et ça partira tout seul plus tard.';
   } finally {
     envoisEnCours = false;
   }
@@ -851,6 +855,7 @@ const ECRANS = {
           <div><dt>Carte bancaire</dt><dd>${ligneEcart(c.ecartCb)}</dd></div>
         </dl>
       </section>
+      ${ui.etatSheet ? `<p class="aide" role="status">${echapper(ui.etatSheet)}</p>` : ''}
       <p class="aide">Merci ! Pense à ranger la caisse.</p>
       <button class="btn btn-principal btn-geant" data-action="accueil">Terminé</button>
     </main>`;
@@ -1114,7 +1119,7 @@ const ACTIONS = {
   },
 
   fermeture: () => aller('fermeture'),
-  cloturer() {
+  async cloturer() {
     const b = bilan();
     const saisies = lireSaisiesFermeture();
     if (saisies.especesComptees === null) return erreur("Compte la caisse et indique le montant d'espèces.");
@@ -1132,13 +1137,18 @@ const ACTIONS = {
     const archives = lire(CLES.archives, []);
     archives.push(evenement);
     ecrire(CLES.archives, archives);
+    // Pour le Sheet : seulement les opérations qui comptent (ni les annulations, ni les opérations annulées).
+    const { operations, ...infos } = evenement;
+    ajouterEnvoi('evenement', { ...infos, operations: operationsActives() });
     ui.resume = evenement;
     evenement = null;
     localStorage.removeItem(CLES.evenement);
     ui.panier = [];
     ui.mode = 'vente';
     sauverPanier();
-    aller('resume');
+    aller('resume', { etatSheet: 'Envoi au Sheet en cours…' });
+    const message = await lancerEnvois();
+    if (ui.ecran === 'resume') aller('resume', { etatSheet: message });
   },
 };
 
@@ -1210,7 +1220,7 @@ async function rafraichirCarte(afficherErreur) {
 async function envoisAuDemarrage() {
   const message = await lancerEnvois();
   if (message && !message.startsWith('⏳')) ui.etatSheet = message;
-  if (ui.ecran === 'accueil') render();
+  if (['accueil', 'resume'].includes(ui.ecran)) render();
 }
 
 render();
