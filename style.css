@@ -683,7 +683,7 @@ button {
   margin-top: 0;
 }
 
-/* ---------- Respiration sous "Que prend le client ?" et sous le total du panier ---------- */
+/* ---------- Respiration sous le titre du mode casse et sous le total du panier ---------- */
 .titre-ecran + .grille-categories {
   margin-top: 1.5rem;
 }

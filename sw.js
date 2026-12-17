@@ -3,7 +3,7 @@
 //
 // IMPORTANT : à chaque modification d'un fichier, augmenter le numéro de version ci-dessous,
 // sinon les téléphones continueront d'afficher l'ancienne version gardée en cache.
-const CACHE = 'afc-v10';
+const CACHE = 'afc-v11';
 
 const FICHIERS = [
   './',

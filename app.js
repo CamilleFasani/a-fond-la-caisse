@@ -270,7 +270,7 @@ const ECRANS = {
     return `
     ${entete()}${bandeauCasse()}
     <main class="page">
-      <h1 class="titre-ecran">${ui.mode === 'casse' ? 'Qu’est-ce qui est cassé ?' : 'Que prend le client ?'}</h1>
+      ${ui.mode === 'casse' ? '<h1 class="titre-ecran">Qu’est-ce qui est cassé ?</h1>' : ''}
       <div class="grille-categories">
         ${categories
           .map(
