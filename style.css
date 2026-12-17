@@ -690,3 +690,14 @@ button {
 .total-panier {
   margin-bottom: 2rem;
 }
+
+/* Texte d'aide placé dans un champ (ex. "Vos prénoms") : pas en gras */
+.champ .aide {
+  font-weight: 400;
+  margin: 0;
+}
+.entete-texte span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

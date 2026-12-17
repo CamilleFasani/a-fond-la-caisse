@@ -65,6 +65,7 @@ const ui = {
   panier: panierSauve.lignes,  // [{ cle, produitId, nom, prix, qte, libre }]
   titre: TITRE_DEFAUT,
   titreAutre: '',
+  benevoles: '',
   fondSaisi: null,
   produitLibre: null,
   derniereOperation: null,
@@ -143,7 +144,7 @@ function entete() {
     <img src="assets/icon-192.png" alt="" class="entete-icone">
     <div class="entete-texte">
       <strong>${echapper(evenement.titre)}</strong>
-      <span>${dateCourte(evenement.ouverture)}</span>
+      <span>${dateCourte(evenement.ouverture)} · ${echapper(evenement.benevoles ?? "")}</span>
     </div>
     <button class="btn-menu" data-action="menu">☰ Menu</button>
   </header>`;
@@ -212,6 +213,15 @@ const ECRANS = {
                </label>`
             : ''
         }
+      </section>
+
+      <section class="bloc">
+        <h2>Bénévoles référents</h2>
+        <label class="champ">
+          <span class="aide">Vos prénoms (un ou plusieurs)</span>
+          <input id="benevoles" type="text" autocomplete="off" autocapitalize="words"
+                 placeholder="Ex. : Camille et Timothée" value="${echapper(ui.benevoles)}">
+        </label>
       </section>
 
       <section class="bloc">
@@ -420,7 +430,7 @@ const ECRANS = {
         <button class="btn btn-secondaire btn-geant" data-action="historique">↩️ Annuler une opération</button>
         <button class="btn btn-principal btn-geant" data-action="fermeture">🔒 Fermer la caisse</button>
       </div>
-      <p class="aide">Caisse ouverte à ${heure(evenement.ouverture)}, fond de caisse : ${euros(evenement.fond)}.</p>
+      <p class="aide">Caisse ouverte à ${heure(evenement.ouverture)} par ${echapper(evenement.benevoles ?? "")}, fond de caisse : ${euros(evenement.fond)}.</p>
     </main>`;
   },
 
@@ -576,15 +586,17 @@ function majEcart(champId, zoneId, attendu) {
 
 const ACTIONS = {
   accueil: () => aller('accueil'),
-  ouverture: () => aller('ouverture', { titre: TITRE_DEFAUT, titreAutre: '', fondSaisi: null }),
+  ouverture: () => aller('ouverture', { titre: TITRE_DEFAUT, titreAutre: '', benevoles: '', fondSaisi: null }),
   titre: (d) => aller('ouverture', { titre: d.titre }),
 
   ouvrir() {
     const titre = ui.titre === 'Autre' ? ui.titreAutre.trim() : ui.titre;
     if (!titre) return erreur("Indiquez le nom de l'événement.");
+    const benevoles = ui.benevoles.trim();
+    if (!benevoles) return erreur('Indiquez le prénom des bénévoles référents.');
     const fond = versCentimes(document.getElementById('fond').value);
     if (fond === null) return erreur('Indiquez le fond de caisse (0 si la caisse est vide).');
-    evenement = { id: nouvelId(), titre, ouverture: new Date().toISOString(), fond, operations: [] };
+    evenement = { id: nouvelId(), titre, benevoles, ouverture: new Date().toISOString(), fond, operations: [] };
     sauverEvenement();
     ecrire(CLES.fond, fond);
     ui.panier = [];
@@ -756,6 +768,7 @@ document.addEventListener('input', (e) => {
   const id = e.target.id;
   if (id === 'fond') ui.fondSaisi = e.target.value;
   else if (id === 'titre-autre') ui.titreAutre = e.target.value;
+  else if (id === 'benevoles') ui.benevoles = e.target.value;
   else if (id === 'recu') majRendu();
   else if (id === 'compte-especes') majEcart('compte-especes', 'ecart-especes', bilan().especesAttendues);
   else if (id === 'compte-cb') majEcart('compte-cb', 'ecart-cb', bilan().cb);
