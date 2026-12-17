@@ -40,6 +40,8 @@ Les téléphones des bénévoles doivent pouvoir envoyer les ventes sans se conn
 
 ## 5. Quand le script est modifié
 
+> La première ligne du script (`@OnlyCurrentDoc`) limite ses droits à **ce Sheet uniquement**. Google peut donc redemander une autorisation après la mise à jour : c'est normal, vérifier que le texte parle bien de **ce** fichier, puis autoriser.
+
 Coller la nouvelle version de `Code.gs`, enregistrer, puis :
 **Déployer → Gérer les déploiements → crayon (Modifier) → Version : Nouvelle version → Déployer.**
 L'URL reste la même. (Un « Nouveau déploiement » créerait une **nouvelle** URL, et l'appli ne la connaîtrait pas.)

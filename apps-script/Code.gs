@@ -1,3 +1,9 @@
+/**
+ * @OnlyCurrentDoc
+ * Limite les droits du script à CE Google Sheet uniquement (principe du moindre privilège) :
+ * Google ne lui donne accès à aucune autre feuille de calcul du compte.
+ */
+
 /* =====================================================================
    À fond la caisse ! · Script du Google Sheet (Apps Script)
 
